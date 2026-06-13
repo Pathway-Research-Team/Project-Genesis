@@ -31,7 +31,7 @@ warnings.filterwarnings('ignore')
 
 from config import TRAIN_START, TRAIN_END, TEST_START, TEST_END, RANDOM_STATE, DEFAULT_TICKERS
 
-POLYGON_API_KEY = os.environ.get('POLYGON_API_KEY', 'cLGJlSCuMr4SeGhSUvhbk0A1TIMKxp6O')
+POLYGON_API_KEY = os.environ['POLYGON_API_KEY']  # required from env - never hardcode
 MODELS_DIR = os.path.join(os.path.dirname(__file__), 'models')
 
 # =============================================================================
@@ -453,11 +453,14 @@ def main():
     print(f"Expansion threshold: {EXPANSION_THRESHOLD}x average range")
     print(f"Min expansion: {MIN_EXPANSION_BPS} bps")
 
-    # Training period
-    train_start = '2024-01-01'
-    train_end = '2024-12-31'
-    test_start = '2025-01-01'
-    test_end = '2025-03-31'
+    # [ml-engineer 2026-06-12] Periods come from ml/config.py — no hardcoded dates.
+    # Reason: local literals shadowed the imported TRAIN_END/TEST_START and froze
+    #         this trainer on a stale 2024/2025 split, breaking split consistency.
+    # Revisit: stable
+    train_start = TRAIN_START
+    train_end = TRAIN_END
+    test_start = TEST_START
+    test_end = TEST_END
 
     print(f"\nTrain: {train_start} to {train_end}")
     print(f"Test:  {test_start} to {test_end}")

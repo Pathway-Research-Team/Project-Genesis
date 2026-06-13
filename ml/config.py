@@ -13,11 +13,15 @@ Ensures consistent train/test periods across all models to prevent data leakage.
 #
 # IMPORTANT: Do NOT modify these dates without updating ALL training scripts
 
+# [ml-engineer 2026-06-12] Period roll: train through 2025, hold out 2026 YTD.
+# Reason: council-approved retrain window — keeps a clean out-of-sample window
+#         ending near today (2026-06-10); train and test never touch.
+# Revisit: at next retrain cycle (roll test_end forward, keep gate honest)
 STANDARD_PERIODS = {
     'train_start': '2000-01-01',
-    'train_end': '2024-12-31',
-    'test_start': '2025-01-01',
-    'test_end': '2025-12-31',
+    'train_end': '2025-12-31',
+    'test_start': '2026-01-01',
+    'test_end': '2026-06-10',
 }
 
 # Convenience exports

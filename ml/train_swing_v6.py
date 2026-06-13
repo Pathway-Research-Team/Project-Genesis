@@ -36,8 +36,31 @@ warnings.filterwarnings('ignore')
 
 from config import TRAIN_START, TRAIN_END, TEST_START, TEST_END, RANDOM_STATE, SWING_TICKERS
 
-POLYGON_API_KEY = os.environ.get('POLYGON_API_KEY', 'cLGJlSCuMr4SeGhSUvhbk0A1TIMKxp6O')
-MODELS_DIR = os.path.join(os.path.dirname(__file__), 'v6_models')
+POLYGON_API_KEY = os.environ['POLYGON_API_KEY']  # required from env - never hardcode
+
+
+def _get_with_retry(url, params, retries=3, timeout=30):
+    # [ml-engineer 2026-06-12] timeout+retry on every Polygon fetch
+    # Reason: a no-timeout requests.get hung training indefinitely on a dead SSL connection
+    # Revisit: stable
+    import time
+    last_err = None
+    for attempt in range(retries):
+        try:
+            resp = requests.get(url, params=params, timeout=timeout)
+            if resp.status_code == 429:
+                time.sleep(15)
+                continue
+            return resp
+        except requests.RequestException as e:
+            last_err = e
+            time.sleep(5 * (attempt + 1))
+    raise RuntimeError(f"Polygon fetch failed after {retries} attempts: {url} ({last_err})")
+# [ml-engineer 2026-06-12] Trainers write to STAGING (ml/models/), never to the
+# production serving dir (ml/v6_models/). Promotion is gated by ml/promote_models.py.
+# Reason: render.yaml ships ml/v6_models/ — direct writes bypassed the holdout gate.
+# Revisit: stable
+MODELS_DIR = os.path.join(os.path.dirname(__file__), 'models')
 
 # Swing trade horizons
 SHORT_SWING_DAYS = 5   # 1 week trading days
@@ -49,7 +72,7 @@ def fetch_daily_data(ticker: str, start_date: str, end_date: str) -> pd.DataFram
     print(f"  Fetching daily data for {ticker} from {start_date} to {end_date}...")
     url = f"https://api.polygon.io/v2/aggs/ticker/{ticker}/range/1/day/{start_date}/{end_date}"
     params = {'adjusted': 'true', 'sort': 'asc', 'limit': 50000, 'apiKey': POLYGON_API_KEY}
-    response = requests.get(url, params=params)
+    response = _get_with_retry(url, params)
     data = response.json()
 
     if 'results' not in data:
@@ -68,7 +91,7 @@ def fetch_weekly_data(ticker: str, start_date: str, end_date: str) -> pd.DataFra
     print(f"  Fetching weekly data for {ticker}...")
     url = f"https://api.polygon.io/v2/aggs/ticker/{ticker}/range/1/week/{start_date}/{end_date}"
     params = {'adjusted': 'true', 'sort': 'asc', 'limit': 50000, 'apiKey': POLYGON_API_KEY}
-    response = requests.get(url, params=params)
+    response = _get_with_retry(url, params)
     data = response.json()
 
     if 'results' not in data:
@@ -395,10 +418,26 @@ def train_swing_model(ticker: str):
     train_end = pd.to_datetime(TRAIN_END)
     test_start = pd.to_datetime(TEST_START)
 
-    train_df = samples_df[samples_df['date'] < train_end]
-    test_df = samples_df[samples_df['date'] >= test_start]
+    # [ml-engineer 2026-06-12] Label-window hygiene: drop training samples whose
+    # forward label window (up to MEDIUM_SWING_DAYS=10 trading days ahead) would
+    # cross TRAIN_END into the test period.
+    # Reason: target_5d/target_10d read closes up to 10 trading days ahead; samples
+    #         dated within 10 trading days of TRAIN_END were being labeled with
+    #         test-period prices (leakage across the split boundary).
+    # Revisit: stable
+    train_dates = daily_df.index[daily_df.index <= train_end]
+    if len(train_dates) > MEDIUM_SWING_DAYS:
+        # Last date whose 10-trading-day label window stays fully <= TRAIN_END
+        label_safe_cutoff = train_dates[-(MEDIUM_SWING_DAYS + 1)]
+    else:
+        label_safe_cutoff = train_dates[0] if len(train_dates) > 0 else train_end
 
-    print(f"    Train: {len(train_df)}, Test: {len(test_df)}")
+    train_df = samples_df[samples_df['date'] <= label_safe_cutoff]
+    test_df = samples_df[samples_df['date'] >= test_start]
+    # NOTE: test samples' label windows never run past available data —
+    # create_swing_samples only iterates idx < len(daily_df) - MEDIUM_SWING_DAYS.
+
+    print(f"    Train: {len(train_df)} (label-window cutoff {label_safe_cutoff.date()}), Test: {len(test_df)}")
 
     # Feature columns
     feature_cols = [c for c in samples_df.columns if c not in ['target_5d', 'target_10d', 'date', 'current_price']]

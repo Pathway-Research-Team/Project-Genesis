@@ -24,9 +24,9 @@ import requests
 import warnings
 warnings.filterwarnings('ignore')
 
-from config import RANDOM_STATE, DEFAULT_TICKERS
+from config import RANDOM_STATE, DEFAULT_TICKERS, TRAIN_START, TRAIN_END, TEST_START, TEST_END
 
-POLYGON_API_KEY = os.environ.get('POLYGON_API_KEY', 'cLGJlSCuMr4SeGhSUvhbk0A1TIMKxp6O')
+POLYGON_API_KEY = os.environ['POLYGON_API_KEY']  # required from env - never hardcode
 MODELS_DIR = os.path.join(os.path.dirname(__file__), 'models')
 
 # Configuration
@@ -374,10 +374,14 @@ def main():
     print("="*70)
     print("Strategy: Identify high-probability setups, then ML qualifies them")
 
-    train_start = '2024-01-01'
-    train_end = '2024-12-31'
-    test_start = '2025-01-01'
-    test_end = '2025-03-31'
+    # [ml-engineer 2026-06-12] Periods come from ml/config.py — no hardcoded dates.
+    # Reason: this trainer never imported the period constants and hardcoded a
+    #         stale 2024/2025 split, breaking split consistency across models.
+    # Revisit: stable
+    train_start = TRAIN_START
+    train_end = TRAIN_END
+    test_start = TEST_START
+    test_end = TEST_END
 
     # Gather data
     all_train = []

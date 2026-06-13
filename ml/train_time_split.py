@@ -26,7 +26,26 @@ warnings.filterwarnings('ignore')
 # Import centralized training periods
 from config import TRAIN_START, TRAIN_END, TEST_START, TEST_END
 
-POLYGON_API_KEY = os.environ.get('POLYGON_API_KEY', 'cLGJlSCuMr4SeGhSUvhbk0A1TIMKxp6O')
+POLYGON_API_KEY = os.environ['POLYGON_API_KEY']  # required from env - never hardcode
+
+
+def _get_with_retry(url, params, retries=3, timeout=30):
+    # [ml-engineer 2026-06-12] timeout+retry on every Polygon fetch
+    # Reason: a no-timeout requests.get hung training indefinitely on a dead SSL connection
+    # Revisit: stable
+    import time
+    last_err = None
+    for attempt in range(retries):
+        try:
+            resp = requests.get(url, params=params, timeout=timeout)
+            if resp.status_code == 429:
+                time.sleep(15)
+                continue
+            return resp
+        except requests.RequestException as e:
+            last_err = e
+            time.sleep(5 * (attempt + 1))
+    raise RuntimeError(f"Polygon fetch failed after {retries} attempts: {url} ({last_err})")
 MODELS_DIR = os.path.join(os.path.dirname(__file__), 'models')
 
 
@@ -40,7 +59,7 @@ def fetch_hourly_data(ticker: str, start_date: str, end_date: str) -> pd.DataFra
         chunk_end = min(current_start + timedelta(days=60), end)
         url = f"https://api.polygon.io/v2/aggs/ticker/{ticker}/range/1/hour/{current_start.strftime('%Y-%m-%d')}/{chunk_end.strftime('%Y-%m-%d')}"
         params = {'adjusted': 'true', 'sort': 'asc', 'limit': 50000, 'apiKey': POLYGON_API_KEY}
-        response = requests.get(url, params=params)
+        response = _get_with_retry(url, params)
         data = response.json()
         if 'results' in data:
             all_data.extend(data['results'])
@@ -61,7 +80,7 @@ def fetch_hourly_data(ticker: str, start_date: str, end_date: str) -> pd.DataFra
 def fetch_daily_data(ticker: str, start_date: str, end_date: str) -> pd.DataFrame:
     url = f"https://api.polygon.io/v2/aggs/ticker/{ticker}/range/1/day/{start_date}/{end_date}"
     params = {'adjusted': 'true', 'sort': 'asc', 'limit': 50000, 'apiKey': POLYGON_API_KEY}
-    response = requests.get(url, params=params)
+    response = _get_with_retry(url, params)
     data = response.json()
 
     if 'results' not in data:

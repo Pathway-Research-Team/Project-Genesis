@@ -5,28 +5,72 @@ Loads all ML models at server startup.
 """
 
 import os
+import json
 import pickle
 from ..config import MODELS_DIR, SUPPORTED_TICKERS, ACTIVE_MODEL_VERSION
 from . import store
 
 
+# [ml-engineer 2026-06-12] Prefer gate-verified holdout metrics from
+# ml/v6_models/MANIFEST.json (written only by ml/promote_models.py) over the
+# pickles' self-reported acc_* values; self-claims are labeled as unverified.
+def _load_manifest():
+    manifest_path = os.path.join(MODELS_DIR, 'MANIFEST.json')
+    if os.path.exists(manifest_path):
+        try:
+            with open(manifest_path) as f:
+                return json.load(f)
+        except Exception:
+            pass
+    return {}
+
+
+def _manifest_metrics_line(manifest, filename):
+    """One-line verified holdout summary for a model file, or None."""
+    entry = manifest.get(filename)
+    if not isinstance(entry, dict):
+        return None
+    metrics = entry.get('holdout_metrics')
+    if not isinstance(metrics, dict) or not metrics:
+        return None
+    parts = []
+    for unit, m in metrics.items():
+        if not isinstance(m, dict):
+            continue
+        acc = m.get('extreme_bucket_acc')
+        pop = m.get('bucket_population_days')
+        if acc is None:
+            parts.append(f"{unit}: -- (pop {pop})")
+        else:
+            parts.append(f"{unit}: {acc:.1%} extreme-bucket (pop {pop}d)")
+    if not parts:
+        return None
+    return "verified holdout — " + ", ".join(parts)
+
+
 def load_all_models():
     """Load all available models on startup"""
     print("Loading ML models...")
+    manifest = _load_manifest()
 
     # Load V6 time-split models (primary production models)
     print("\nLoading V6 Time-Split Intraday models...")
     for ticker in SUPPORTED_TICKERS:
-        v6_path = os.path.join(MODELS_DIR, f'{ticker.lower()}_intraday_v6.pkl')
+        v6_filename = f'{ticker.lower()}_intraday_v6.pkl'
+        v6_path = os.path.join(MODELS_DIR, v6_filename)
         if os.path.exists(v6_path):
             try:
                 with open(v6_path, 'rb') as f:
                     store.intraday_v6_models[ticker] = pickle.load(f)
-                acc_early = store.intraday_v6_models[ticker].get('acc_early', 0)
-                acc_late_a = store.intraday_v6_models[ticker].get('acc_late_a', 0)
-                acc_late_b = store.intraday_v6_models[ticker].get('acc_late_b', 0)
                 print(f"  ✓ {ticker} V6 model loaded")
-                print(f"      Early: {acc_early:.1%}, Late A: {acc_late_a:.1%}, Late B: {acc_late_b:.1%}")
+                manifest_line = _manifest_metrics_line(manifest, v6_filename)
+                if manifest_line:
+                    print(f"      {manifest_line}")
+                else:
+                    acc_early = store.intraday_v6_models[ticker].get('acc_early', 0)
+                    acc_late_a = store.intraday_v6_models[ticker].get('acc_late_a', 0)
+                    acc_late_b = store.intraday_v6_models[ticker].get('acc_late_b', 0)
+                    print(f"      Early: {acc_early:.1%}, Late A: {acc_late_a:.1%}, Late B: {acc_late_b:.1%} (self-reported, unverified)")
             except Exception as e:
                 print(f"  ✗ {ticker} V6 model failed to load: {e}")
         else:
@@ -46,10 +90,14 @@ def load_all_models():
             try:
                 with open(swing_path, 'rb') as f:
                     store.swing_v6_models[ticker] = pickle.load(f)
-                acc_5d = store.swing_v6_models[ticker].get('acc_5d', 0)
-                acc_10d = store.swing_v6_models[ticker].get('acc_10d', 0)
                 print(f"  ✓ {ticker} SWING {version} model loaded")
-                print(f"      5-Day: {acc_5d:.1%}, 10-Day: {acc_10d:.1%}")
+                manifest_line = _manifest_metrics_line(manifest, os.path.basename(swing_path))
+                if manifest_line:
+                    print(f"      {manifest_line}")
+                else:
+                    acc_5d = store.swing_v6_models[ticker].get('acc_5d', 0)
+                    acc_10d = store.swing_v6_models[ticker].get('acc_10d', 0)
+                    print(f"      5-Day: {acc_5d:.1%}, 10-Day: {acc_10d:.1%} (self-reported, unverified)")
             except Exception as e:
                 print(f"  ✗ {ticker} SWING model failed to load: {e}")
         else:
