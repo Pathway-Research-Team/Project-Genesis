@@ -1,12 +1,19 @@
 flask==3.0.0
 flask-cors==4.0.0
-pandas>=2.2.0
-numpy>=1.26.0,<2.0.0
-scikit-learn>=1.4.0
-xgboost>=2.0.0
-catboost>=1.2
-lightgbm>=4.0.0
+# [ml-engineer 2026-06-12] Pinned to the exact stack the V6 models were trained and
+# validated under in the 2026-06-12 retrain. scikit-learn / xgboost / lightgbm determine
+# whether the committed pickles deserialize and predict identically to how the promotion
+# gate (ml/promote_models.py) measured the >80% extreme-bucket accuracy; numpy / scipy /
+# joblib / pandas complete that validated stack. Do NOT loosen without re-running the
+# promotion gate against the new versions — a silent version bump is a train/serve skew.
+pandas==3.0.3
+numpy==1.26.4
+scipy==1.17.1
+scikit-learn==1.9.0
+xgboost==3.2.0
+catboost==1.2.10
+lightgbm==4.6.0
+joblib==1.5.3
 gunicorn==21.2.0
 requests==2.31.0
 pytz==2024.1
-joblib>=1.3.0

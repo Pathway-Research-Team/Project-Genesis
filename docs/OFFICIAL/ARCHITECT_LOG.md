@@ -368,3 +368,50 @@ Run #5 MLOverlay changes committed as: `bb0241e`
 ---
 
 *Session complete. 2 commits pushed. Ready for next loop.*
+
+---
+
+## 2026-06-12 16:30 – Run #7 (Agent Council: architecture review → leakage fixes → retrain → gated promotion)
+
+### Analyzed
+- Full council review (5 seats: architect, backend-architect, ml-auditor, database, hardcoded-hunter): 62 findings, 14 critical/high adversarially verified (14 confirmed, 0 refuted)
+- Synthesized into work order R1–R20 (P0: R1–R8); P0s delivered this run
+
+### Leakage / parity verdict
+- Training-side split discipline CLEAN (ml/config.py validate_periods; scalers fit on train only)
+- Serving-side: 5 confirmed train/serve breaks, all FIXED before retraining:
+  premarket bars contaminating ~8/29 features (R2); replay label leak in streaks/volatility_5d (R3);
+  mean_reversion_signal redefined vs training (R4); 5-day lookback fabricating 3 features as constants
+  on /trading_directions (R5); hour-11 session misrouting to late models that never saw hour 11 (R6, spec amended)
+- Swing trainers: label windows crossed TRAIN_END into test period — samples within 10 trading days of
+  TRAIN_END now dropped (cutoff 2025-12-15)
+
+### Retrain (periods rolled: train 2000-01-01..2025-12-31, test 2026-01-01..2026-06-10)
+Promotion gate (ml/promote_models.py): holdout replayed THROUGH the serving feature builder,
+one decision per (day, session), extreme-bucket = prob >=0.75 or <=0.25, day-block bootstrap CI.
+
+| Model | Unit | Extreme acc | Pop (days) | CI low | Gate |
+|---|---|---|---|---|---|
+| spy_intraday_v6 | early / late | 88.2% / 93.5% | 51 / 92 | 78.4% / 88.0% | PROMOTED |
+| qqq_intraday_v6 | early / late | 89.7% / 92.3% | 68 / 104 | 82.4% / 86.5% | PROMOTED |
+| iwm_intraday_v6 | early / late | 86.4% / 93.0% | 66 / 100 | 77.3% / 87.0% | PROMOTED |
+| {spy,qqq,iwm}_swing_v6 | 5d | 71.1% / 68.6% / 43.6% | 38 / 35 / 39 | <0.70 | REJECTED |
+| {spy,qqq,iwm}_swing_v6 | 10d | 87.0% / 76.2% / 70.0% | 23 / 21 / 10 | — | NO-PROMOTE (pop < 30) |
+| *_swing_v6_1 | — | — | — | — | REJECTED (11 features serving never computes) |
+
+MANIFEST.json written (sha256, trainer git SHA, data range, metrics); sha256 verified post-copy.
+All numbers are BACKTEST, NOT LIVE (live outcome logging = R13, open).
+
+### Mission status (>80% extreme-bucket win rate)
+- Intraday: MET on the 2026 H1 holdout, all 3 tickers, both sessions (86.4–93.5%)
+- Swing: NOT MET — stale swing pickles still serve, tagged "(self-reported, unverified)" by the loader
+
+### Open decisions for the lead
+1. ROTATE THE POLYGON KEY (in pushed git history across 10 commits; scrub committed this run removes it from HEAD only). Sequence: set new key on Render env → verify /health → revoke old key.
+2. Swing serving: stale 2024-trained swing pickles remain live; retrained replacements failed the gate. Options: pull them (UI now renders "model unavailable" honestly per R8) or keep serving with unverified tag until a swing model passes. Council recommends pulling.
+3. Deploy sequencing: requirements.txt must pin sklearn==1.9.0/xgboost==3.2.0/numpy==1.26.4 IN THE SAME deploy as the new pickles (current Render build is sklearn 1.7; new pickles will not load on it, old pickles will not load on 1.9).
+4. P1/P2 backlog: R9–R14 (incl. live outcome logging R13, day-clustered metrics in CI R14), R16–R20.
+
+### Signatures left
+backend (features.py, predictions.py, signals.py, analysis.py, config.py, market.py, mtf route, ModelCarousel),
+ml-engineer (trainers, promote_models.py, loader.py, ml/config.py), architect (TRADING_ENGINE_SPEC.md hour-11 amendment)

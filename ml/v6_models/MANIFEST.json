@@ -1,0 +1,286 @@
+{
+  "iwm_intraday_v6.pkl": {
+    "data_range": {
+      "test_end": "2026-06-10",
+      "test_start": "2026-01-01",
+      "train_end": "2025-12-31",
+      "train_start": "2000-01-01"
+    },
+    "holdout_metrics": {
+      "early": {
+        "base_rate": 0.5363636363636364,
+        "bucket_population_days": 66,
+        "ci95_high": 0.9393939393939394,
+        "ci95_low": 0.7727272727272727,
+        "directional_balance": 0.6212121212121212,
+        "extreme_bucket_acc": 0.8636363636363636,
+        "n_decision_days": 110,
+        "overall_acc": 0.8
+      },
+      "late": {
+        "base_rate": 0.5363636363636364,
+        "bucket_population_days": 100,
+        "ci95_high": 0.98,
+        "ci95_low": 0.87,
+        "directional_balance": 0.55,
+        "extreme_bucket_acc": 0.93,
+        "n_decision_days": 110,
+        "overall_acc": 0.9
+      }
+    },
+    "model_type": "intraday_v6",
+    "sha256": "f68fc8d95a4ebd923dd241a019f992b5f3c50e068f933cebaa94846eb6bdfa6a",
+    "ticker": "IWM",
+    "trained_at": "2026-06-12T16:08:59.426255",
+    "trainer_git_sha": "6da23b6f60e3770a423d48620680059722e610b1"
+  },
+  "qqq_intraday_v6.pkl": {
+    "data_range": {
+      "test_end": "2026-06-10",
+      "test_start": "2026-01-01",
+      "train_end": "2025-12-31",
+      "train_start": "2000-01-01"
+    },
+    "holdout_metrics": {
+      "early": {
+        "base_rate": 0.5454545454545454,
+        "bucket_population_days": 68,
+        "ci95_high": 0.9558823529411765,
+        "ci95_low": 0.8235294117647058,
+        "directional_balance": 0.6911764705882353,
+        "extreme_bucket_acc": 0.8970588235294118,
+        "n_decision_days": 110,
+        "overall_acc": 0.7545454545454545
+      },
+      "late": {
+        "base_rate": 0.5454545454545454,
+        "bucket_population_days": 104,
+        "ci95_high": 0.9711538461538461,
+        "ci95_low": 0.8653846153846154,
+        "directional_balance": 0.5480769230769231,
+        "extreme_bucket_acc": 0.9230769230769231,
+        "n_decision_days": 110,
+        "overall_acc": 0.8818181818181818
+      }
+    },
+    "model_type": "intraday_v6",
+    "sha256": "60e9ae217bbde03440ab7443c50d3833c34999f20994d2e2072b22c20ad7f711",
+    "ticker": "QQQ",
+    "trained_at": "2026-06-12T16:06:27.428846",
+    "trainer_git_sha": "6da23b6f60e3770a423d48620680059722e610b1"
+  },
+  "rejected": {
+    "iwm_swing_v6.pkl": {
+      "data_range": {
+        "test_end": "2026-06-10",
+        "test_start": "2026-01-01",
+        "train_end": "2025-12-31",
+        "train_start": "2000-01-01"
+      },
+      "deficits": [
+        "5d: extreme-bucket accuracy 0.436 < 0.80",
+        "5d: bootstrap CI lower bound 0.282 < 0.70",
+        "10d: bucket population 10 < 30 distinct trading days (insufficient evidence \u2014 NO-PROMOTE)"
+      ],
+      "holdout_metrics": {
+        "10d": {
+          "base_rate": 0.64,
+          "bucket_population_days": 10,
+          "ci95_high": 1.0,
+          "ci95_low": 0.4,
+          "directional_balance": 0.8,
+          "extreme_bucket_acc": 0.7,
+          "n_decision_days": 100,
+          "overall_acc": 0.63
+        },
+        "5d": {
+          "base_rate": 0.5333333333333333,
+          "bucket_population_days": 39,
+          "ci95_high": 0.5897435897435898,
+          "ci95_low": 0.28205128205128205,
+          "directional_balance": 0.6153846153846154,
+          "extreme_bucket_acc": 0.4358974358974359,
+          "n_decision_days": 105,
+          "overall_acc": 0.49523809523809526
+        }
+      },
+      "model_type": "swing_v6",
+      "rejected_at": "2026-06-12T16:12:50.152815",
+      "sha256": "34f420bbe0d35bcefcb7b6ba318de3869e74a6ffbce3e86ffc22d912037768e6",
+      "ticker": "IWM",
+      "trained_at": "2026-06-12T16:10:33.509433",
+      "trainer_git_sha": "6da23b6f60e3770a423d48620680059722e610b1"
+    },
+    "iwm_swing_v6_1.pkl": {
+      "data_range": {
+        "test_end": "2026-06-10",
+        "test_start": "2026-01-01",
+        "train_end": "2025-12-31",
+        "train_start": "2000-01-01"
+      },
+      "deficits": [
+        "train/serve feature mismatch vs server.v6.swing_predictions: serving builder does not produce ['cross_asset_aligned', 'cross_asset_momentum', 'price_vol_divergence', 'relative_strength', 'trend_persistence', 'vix_elevated', 'vix_low', 'vix_relative', 'vol_contracting', 'vol_expanding', 'vol_regime'] (would be silently zero-filled)"
+      ],
+      "holdout_metrics": {},
+      "model_type": "swing_v6_1",
+      "rejected_at": "2026-06-12T16:13:21.036622",
+      "sha256": "f48f53640520a336101e6d81d9af08b6aaa976ba5fa1c1278ebcb8aa2aeddea2",
+      "ticker": "IWM",
+      "trained_at": "2026-06-12T16:09:53.844752",
+      "trainer_git_sha": "6da23b6f60e3770a423d48620680059722e610b1"
+    },
+    "qqq_swing_v6.pkl": {
+      "data_range": {
+        "test_end": "2026-06-10",
+        "test_start": "2026-01-01",
+        "train_end": "2025-12-31",
+        "train_start": "2000-01-01"
+      },
+      "deficits": [
+        "5d: extreme-bucket accuracy 0.686 < 0.80",
+        "5d: bootstrap CI lower bound 0.543 < 0.70",
+        "10d: bucket population 21 < 30 distinct trading days (insufficient evidence \u2014 NO-PROMOTE)"
+      ],
+      "holdout_metrics": {
+        "10d": {
+          "base_rate": 0.6,
+          "bucket_population_days": 21,
+          "ci95_high": 0.9523809523809523,
+          "ci95_low": 0.5714285714285714,
+          "directional_balance": 0.9523809523809523,
+          "extreme_bucket_acc": 0.7619047619047619,
+          "n_decision_days": 100,
+          "overall_acc": 0.61
+        },
+        "5d": {
+          "base_rate": 0.5523809523809524,
+          "bucket_population_days": 35,
+          "ci95_high": 0.8285714285714286,
+          "ci95_low": 0.5428571428571428,
+          "directional_balance": 0.7714285714285715,
+          "extreme_bucket_acc": 0.6857142857142857,
+          "n_decision_days": 105,
+          "overall_acc": 0.5714285714285714
+        }
+      },
+      "model_type": "swing_v6",
+      "rejected_at": "2026-06-12T16:13:05.115373",
+      "sha256": "eb6bf88a1169674047f1e374af5c326f476a4cfd0067c9b4c211680fc7795afc",
+      "ticker": "QQQ",
+      "trained_at": "2026-06-12T16:10:20.504184",
+      "trainer_git_sha": "6da23b6f60e3770a423d48620680059722e610b1"
+    },
+    "qqq_swing_v6_1.pkl": {
+      "data_range": {
+        "test_end": "2026-06-10",
+        "test_start": "2026-01-01",
+        "train_end": "2025-12-31",
+        "train_start": "2000-01-01"
+      },
+      "deficits": [
+        "train/serve feature mismatch vs server.v6.swing_predictions: serving builder does not produce ['cross_asset_aligned', 'cross_asset_momentum', 'price_vol_divergence', 'relative_strength', 'trend_persistence', 'vix_elevated', 'vix_low', 'vix_relative', 'vol_contracting', 'vol_expanding', 'vol_regime'] (would be silently zero-filled)"
+      ],
+      "holdout_metrics": {},
+      "model_type": "swing_v6_1",
+      "rejected_at": "2026-06-12T16:13:21.045055",
+      "sha256": "b082990e79495dd4ff33454485c30f286e421cf6f66aada83ee0edf7497abccf",
+      "ticker": "QQQ",
+      "trained_at": "2026-06-12T16:09:35.961820",
+      "trainer_git_sha": "6da23b6f60e3770a423d48620680059722e610b1"
+    },
+    "spy_swing_v6.pkl": {
+      "data_range": {
+        "test_end": "2026-06-10",
+        "test_start": "2026-01-01",
+        "train_end": "2025-12-31",
+        "train_start": "2000-01-01"
+      },
+      "deficits": [
+        "5d: extreme-bucket accuracy 0.711 < 0.80",
+        "5d: bootstrap CI lower bound 0.553 < 0.70",
+        "10d: bucket population 23 < 30 distinct trading days (insufficient evidence \u2014 NO-PROMOTE)"
+      ],
+      "holdout_metrics": {
+        "10d": {
+          "base_rate": 0.56,
+          "bucket_population_days": 23,
+          "ci95_high": 1.0,
+          "ci95_low": 0.6956521739130435,
+          "directional_balance": 1.0,
+          "extreme_bucket_acc": 0.8695652173913043,
+          "n_decision_days": 100,
+          "overall_acc": 0.61
+        },
+        "5d": {
+          "base_rate": 0.5714285714285714,
+          "bucket_population_days": 38,
+          "ci95_high": 0.8421052631578947,
+          "ci95_low": 0.5526315789473685,
+          "directional_balance": 0.8421052631578947,
+          "extreme_bucket_acc": 0.7105263157894737,
+          "n_decision_days": 105,
+          "overall_acc": 0.6285714285714286
+        }
+      },
+      "model_type": "swing_v6",
+      "rejected_at": "2026-06-12T16:13:20.996538",
+      "sha256": "19d53ee60717c12750a74d076c89b44d29b23e63c9f40f22144d1451070ec78a",
+      "ticker": "SPY",
+      "trained_at": "2026-06-12T16:10:08.013117",
+      "trainer_git_sha": "6da23b6f60e3770a423d48620680059722e610b1"
+    },
+    "spy_swing_v6_1.pkl": {
+      "data_range": {
+        "test_end": "2026-06-10",
+        "test_start": "2026-01-01",
+        "train_end": "2025-12-31",
+        "train_start": "2000-01-01"
+      },
+      "deficits": [
+        "train/serve feature mismatch vs server.v6.swing_predictions: serving builder does not produce ['cross_asset_aligned', 'cross_asset_momentum', 'price_vol_divergence', 'relative_strength', 'trend_persistence', 'vix_elevated', 'vix_low', 'vix_relative', 'vol_contracting', 'vol_expanding', 'vol_regime'] (would be silently zero-filled)"
+      ],
+      "holdout_metrics": {},
+      "model_type": "swing_v6_1",
+      "rejected_at": "2026-06-12T16:13:21.053142",
+      "sha256": "f769c669f59bc21f4916b0d36ff66c29ba9e551c3b3dd0c1f6ff30e644935dc9",
+      "ticker": "SPY",
+      "trained_at": "2026-06-12T16:09:21.911853",
+      "trainer_git_sha": "6da23b6f60e3770a423d48620680059722e610b1"
+    }
+  },
+  "spy_intraday_v6.pkl": {
+    "data_range": {
+      "test_end": "2026-06-10",
+      "test_start": "2026-01-01",
+      "train_end": "2025-12-31",
+      "train_start": "2000-01-01"
+    },
+    "holdout_metrics": {
+      "early": {
+        "base_rate": 0.5363636363636364,
+        "bucket_population_days": 51,
+        "ci95_high": 0.9607843137254902,
+        "ci95_low": 0.7843137254901961,
+        "directional_balance": 0.7058823529411765,
+        "extreme_bucket_acc": 0.8823529411764706,
+        "n_decision_days": 110,
+        "overall_acc": 0.7636363636363637
+      },
+      "late": {
+        "base_rate": 0.5363636363636364,
+        "bucket_population_days": 92,
+        "ci95_high": 0.9782608695652174,
+        "ci95_low": 0.8804347826086957,
+        "directional_balance": 0.5217391304347826,
+        "extreme_bucket_acc": 0.9347826086956522,
+        "n_decision_days": 110,
+        "overall_acc": 0.8909090909090909
+      }
+    },
+    "model_type": "intraday_v6",
+    "sha256": "fee7aa0b1db21654548cf4885db2a80335992fd961e45aaa33e9051dcd2b8240",
+    "ticker": "SPY",
+    "trained_at": "2026-06-12T16:04:29.075490",
+    "trainer_git_sha": "6da23b6f60e3770a423d48620680059722e610b1"
+  }
+}
