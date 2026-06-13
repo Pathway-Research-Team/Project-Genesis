@@ -371,7 +371,7 @@ Contains:
 **Warning**: 
 ```
 # Current .env.local contains:
-NEXT_PUBLIC_POLYGON_API_KEY=cLGJlSCuMr4SeGhSUvhbk0A1TIMKxp6O
+NEXT_PUBLIC_POLYGON_API_KEY=your_polygon_api_key
 # This is visible in git history - should be rotated
 ```
 
@@ -649,7 +649,7 @@ calculateRSI(data, period) {
 
 **Set** (`/.env.local`):
 ```
-NEXT_PUBLIC_POLYGON_API_KEY=cLGJlSCuMr4SeGhSUvhbk0A1TIMKxp6O
+NEXT_PUBLIC_POLYGON_API_KEY=your_polygon_api_key
 REACT_APP_API_URL=http://localhost:8000/api  # Unused
 ```
 

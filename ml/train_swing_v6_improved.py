@@ -28,7 +28,7 @@ warnings.filterwarnings('ignore')
 
 from config import TRAIN_START, TRAIN_END, TEST_START, TEST_END, RANDOM_STATE, SWING_TICKERS
 
-POLYGON_API_KEY = os.environ.get('POLYGON_API_KEY', 'cLGJlSCuMr4SeGhSUvhbk0A1TIMKxp6O')
+POLYGON_API_KEY = os.environ['POLYGON_API_KEY']  # required from env - never hardcode
 MODELS_DIR = os.path.join(os.path.dirname(__file__), 'v6_models')
 
 # Swing trade horizon

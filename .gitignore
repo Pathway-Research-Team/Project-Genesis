@@ -43,3 +43,12 @@ __pycache__/
 *.pyc
 catboost_info/
 *.joblib
+
+# Python
+ml/venv/
+__pycache__/
+*.pyc
+
+# ML training staging output — only gate-promoted models in ml/v6_models/ are committed
+ml/models/*intraday_v6.pkl
+ml/models/*swing*.pkl

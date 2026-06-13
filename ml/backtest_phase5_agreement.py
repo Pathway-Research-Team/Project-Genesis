@@ -31,7 +31,7 @@ from rpe.northstar_pipeline import NorthstarPipeline
 from backtest_v6 import create_features as v6_create_features
 from backtest_v6 import predict_v6
 
-POLYGON_API_KEY = os.environ.get('POLYGON_API_KEY', 'cLGJlSCuMr4SeGhSUvhbk0A1TIMKxp6O')
+POLYGON_API_KEY = os.environ['POLYGON_API_KEY']  # required from env - never hardcode
 MODELS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'v6_models')
 
 

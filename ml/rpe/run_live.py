@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from compute import compute_intraday_context, compute_swing_context
 
-POLYGON_API_KEY = os.environ.get('POLYGON_API_KEY', 'cLGJlSCuMr4SeGhSUvhbk0A1TIMKxp6O')
+POLYGON_API_KEY = os.environ['POLYGON_API_KEY']  # required from env - never hardcode
 
 
 def fetch_1m_bars(ticker: str, date: str) -> list:

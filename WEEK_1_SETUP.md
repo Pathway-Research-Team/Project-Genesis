@@ -15,7 +15,7 @@ Week 1 establishes the foundation for the ML trading system:
    - Anon Key: Already configured in `.env.local`
 
 2. **Polygon.io API Key**: Already configured
-   - API Key: `cLGJlSCuMr4SeGhSUvhbk0A1TIMKxp6O`
+   - API Key: `your_polygon_api_key`
 
 ## 🚀 Setup Steps
 
@@ -167,7 +167,7 @@ Your `.env.local` file now includes:
 
 ```env
 # Polygon.io API
-NEXT_PUBLIC_POLYGON_API_KEY=cLGJlSCuMr4SeGhSUvhbk0A1TIMKxp6O
+NEXT_PUBLIC_POLYGON_API_KEY=your_polygon_api_key
 
 # Supabase
 NEXT_PUBLIC_SUPABASE_URL=https://yvrfkqggtxmfhmqjzulh.supabase.co
