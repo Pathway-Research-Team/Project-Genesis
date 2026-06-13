@@ -192,12 +192,12 @@ interface TickerAnalysis {
 }
 
 interface NorthstarData {
-  generated_at: string
-  current_time_et?: string
+  generated_at: string | null
+  current_time_et?: string | null
   current_hour?: number
   market_open?: boolean
   tickers: Record<string, TickerAnalysis | any>
-  pipeline_version?: string
+  pipeline_version?: string | null
   session?: string
   analysis_type?: string
   summary?: {
@@ -231,11 +231,16 @@ export function NorthstarPanel() {
           // Transform MTF response format to expected Northstar format
           // MTF returns: { tickers: { SPY: { northstar: {...}, swing: {...} } } }
           // We need: { tickers: { SPY: { phase1, phase2, phase3, phase4, ... } } }
+          // [backend 2026-06-13] D5: no fabricated provenance. Don't synthesize a
+          // pipeline_version the server never sends (forced a fake "v2.0" badge), and
+          // don't show the browser wall-clock as the model's generation time.
+          // Reason: a badge/timestamp the model didn't emit is a display lie.
+          // Revisit: emit a real pipeline_version from /mtf + MANIFEST to show it again.
           const transformed: NorthstarData = {
-            generated_at: result.generated_at || new Date().toISOString(),
-            current_time_et: result.current_time_et || new Date().toLocaleTimeString('en-US', { timeZone: 'America/New_York' }),
+            generated_at: result.generated_at ?? null,
+            current_time_et: result.current_time_et ?? null,
             tickers: {},
-            pipeline_version: result.pipeline_version || '2.0',
+            pipeline_version: result.pipeline_version ?? null,
             session: result.session,
           }
 
