@@ -25,8 +25,12 @@ import { getFvgGapSettingsForTimeframe } from '@/utils/fvgThresholdPolicy'
 import { aggregateBarsToDuration, INTRADAY_TIMEFRAMES, mergeCandlesReplacing, TIMEFRAME_IN_MS } from '@/hooks/polygonRealtimeUtils'
 import { generateFvgSignals, getBestSignal, FvgStrategySignal } from '@/services/fvgStrategyService'
 
-// ML Prediction types from trained model
+// ML Prediction types from trained model.
+// [backend 2026-06-13] Only an available:true response is ever stored in mlPrediction state, so
+//   every consumer below (% prob / % risk / Signal Confidence / "(ML)" badge) renders real model
+//   output or "unavailable" — never the deleted hardcoded 0.5/0.3/0.15 fallback (council fix A3).
 interface MLPrediction {
+  available: true
   date: string
   symbol: string
   vwap: number
@@ -230,32 +234,47 @@ export default function TickerPage() {
                 : tickerData.action === 'BUY_PUT' ? 'SHORT'
                 : 'NO_TRADE'
 
+              // [backend 2026-06-13] Read probability_a/probability_b (real number|null) — never
+              //   target_*_prob, which the trading-directions proxy renames away, so the old
+              //   "|| target_*_prob || 0.5" always coerced a missing model to a fabricated 50%.
+              //   Propagate models_loaded so the card can render an explicit unavailable state.
+              // Reason: council fix A2/A4 — a missing model must be distinguishable from a real 0.5.
+              // Revisit: stable unless the trading-directions proxy shape changes.
+              const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+              const probA: number | null = isNum(tickerData.probability_a) ? tickerData.probability_a : null
+              const probB: number | null = isNum(tickerData.probability_b) ? tickerData.probability_b : null
+              const modelsLoaded = tickerData.models_loaded === true
+
               setV6Signal({
                 action: action as 'LONG' | 'SHORT' | 'NO_TRADE',
                 reason: tickerData.reason || '',
-                probability_a: tickerData.probability_a || tickerData.target_a_prob || 0.5,
-                probability_b: tickerData.probability_b || tickerData.target_b_prob || 0.5,
+                probability_a: probA,
+                probability_b: probB,
                 session: tickerData.session || 'early',
                 price_11am: tickerData.price_11am || null,
+                models_loaded: modelsLoaded,
               })
 
-              // Map API response to V6Prediction interface for chart overlay
+              // Map API response to V6Prediction interface for chart overlay.
+              // probability stays null when the model didn't return one (feeds A4: MLOverlay then
+              // renders an explicit "no signal" state instead of a fabricated 50%/NEUTRAL banner).
               const direction = tickerData.action === 'BUY_CALL'
                 ? 'BULLISH'
                 : tickerData.action === 'BUY_PUT'
                   ? 'BEARISH'
                   : 'NEUTRAL'
 
-              const activeProb = tickerData.probability || 0.5
-              const confidence = Math.round(Math.abs(activeProb - 0.5) * 200) // 0-100 scale
+              const activeProb: number | null = isNum(tickerData.probability) ? tickerData.probability : null
+              const confidence = activeProb != null ? Math.round(Math.abs(activeProb - 0.5) * 200) : 0 // 0-100 scale
 
               setV6Prediction({
                 direction: direction as 'BULLISH' | 'BEARISH' | 'NEUTRAL',
-                probability_a: tickerData.target_a_prob || activeProb,
-                probability_b: tickerData.target_b_prob || activeProb,
+                probability_a: probA,
+                probability_b: probB,
                 confidence,
                 session: tickerData.session || 'early',
                 action: tickerData.action as 'BUY_CALL' | 'BUY_PUT' | 'NO_TRADE',
+                models_loaded: modelsLoaded,
               })
             }
           }
@@ -280,17 +299,20 @@ export default function TickerPage() {
       } catch (err) {
         console.error('[Signals] Failed to fetch:', err)
       } finally {
-        // If ML server unavailable, set fallback signal with neutral values
+        // If ML server unavailable, set a fallback signal with NULL probabilities and
+        // models_loaded:false — never a fabricated 0.5. The card renders an explicit
+        // "model unavailable" state instead of a confident-looking coin-flip (A2).
         if (!mlServerAvailable) {
           const currentSession = getCurrentSession()
           setTradingSession(currentSession)
           setV6Signal(prev => prev || {
             action: 'NO_TRADE',
             reason: 'ML server unavailable - signals will update when connected',
-            probability_a: 0.5,
-            probability_b: 0.5,
+            probability_a: null,
+            probability_b: null,
             session: currentSession,
             price_11am: null,
+            models_loaded: false,
           })
         }
         setIsLoadingSignals(false)
@@ -313,12 +335,20 @@ export default function TickerPage() {
         if (!res.ok) return
 
         const data = await res.json()
-        if (data && data.levels) {
+        // Gate on the explicit availability flag — only a real model output is stored; an
+        // {available:false} response clears state so the UI shows "unavailable", not a guess (A3).
+        if (data && data.available === true && data.levels) {
           setMlPrediction(data)
           console.log('[MLPrediction] Loaded:', data.recommendation?.bias, data.probabilities?.long?.touch_t1)
+        } else {
+          setMlPrediction(null)
+          if (data && data.available === false) {
+            console.log('[MLPrediction] Unavailable:', data.reason)
+          }
         }
       } catch (err) {
         console.error('[MLPrediction] Failed to fetch:', err)
+        setMlPrediction(null)
       }
     }
 
@@ -899,7 +929,7 @@ export default function TickerPage() {
           </div>
           {polygonError && (
             <div className="text-yellow-400 text-xs mt-4 max-w-md mx-auto">
-              Note: {polygonError.message}. Using fallback data.
+              Note: {polygonError.message}. Real market data could not be loaded.
             </div>
           )}
         </div>
@@ -1026,12 +1056,15 @@ export default function TickerPage() {
       {/* Price Chart Section */}
       <section className="bg-gray-900 border-b border-gray-800 py-4">
         <div className="w-full px-2 sm:px-4">
+          {/* [backend 2026-06-13] Honest "could not load market data" notice — the chart no longer
+               renders fabricated candles on an empty feed, so this no longer claims a legitimate
+               cached/fallback chart exists (council fix A5). */}
           {polygonError && chartData.length === 0 && (
             <div className="mb-4 p-3 bg-yellow-500/10 border border-yellow-500/30 rounded-lg">
               <div className="flex items-center gap-2">
                 <span className="text-yellow-400 text-sm">⚠️</span>
                 <div className="text-yellow-400 text-xs">
-                  <strong>Note:</strong> {polygonError.message}. Using fallback chart data.
+                  <strong>Chart unavailable:</strong> could not load real market data for {ticker.symbol}. {polygonError.message}
                 </div>
               </div>
             </div>

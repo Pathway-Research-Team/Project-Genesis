@@ -1,6 +1,15 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
+
+// [backend 2026-06-13] Brought the ticker signal card to dashboard display-honesty parity
+//   (council fixes A1/A2): deleted the hardcoded "REAL 2025 backtest" win-rate ladders
+//   (getTargetA/BAccuracy — ticker-agnostic literals that contradicted the per-ticker/per-session
+//   MANIFEST), stopped coercing null probabilities to 0.5, and gate every Target box on
+//   models_loaded && probability != null with an explicit "model unavailable" panel.
+// Reason: a missing model was indistinguishable from a real 50% BULLISH/BEARISH arrow, and the
+//   displayed win rate was invented, not the gate-verified number now sourced from /api/v2/models.
+// Revisit: stable unless the trading-directions / models proxy shapes change.
 
 // ========================
 // TYPES
@@ -13,7 +22,21 @@ export interface V6Signal {
   probability_b: number | null
   session: 'early' | 'late'
   price_11am: number | null
+  // True only when the V6 intraday model actually produced a prediction; false means
+  // "model unavailable" and the probabilities are null (never a fabricated 0.5).
+  models_loaded: boolean
 }
+
+// Gate-verified extreme-bucket accuracy from /api/v2/models (null when proxy down / unverified).
+// Same payload ModelCarousel / IntradayRecommendation consume — models[symbol].v6_accuracy.
+interface AccuracyData {
+  early: number | null
+  late: number | null
+  verified: boolean
+  eval_window?: string | null
+}
+
+const isFiniteNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 
 export interface NorthstarKeyLevels {
   recent_high: number
@@ -106,33 +129,34 @@ export interface TickerSignalCardProps {
   isLoading?: boolean
 }
 
-// Historical accuracy from REAL 2025 backtest data
-const getTargetBAccuracy = (prob: number): number => {
-  const confidence = Math.max(prob, 1 - prob) * 100
-  if (confidence >= 85) return 96
-  if (confidence >= 80) return 81
-  if (confidence >= 75) return 78
-  if (confidence >= 70) return 68
-  if (confidence >= 65) return 64
-  if (confidence >= 60) return 61
-  return 54
-}
-
-const getTargetAAccuracy = (prob: number): number => {
-  const confidence = Math.max(prob, 1 - prob) * 100
-  if (confidence >= 85) return 96
-  if (confidence >= 80) return 85
-  if (confidence >= 75) return 79
-  if (confidence >= 70) return 73
-  if (confidence >= 65) return 68
-  if (confidence >= 60) return 63
-  return 56
-}
-
+// Color for a verified accuracy percentage (0-100). The hardcoded per-confidence win-rate
+// ladders (getTargetA/BAccuracy) that lived here were deleted in council fix A1 — they were
+// ticker-agnostic literals falsely labeled "REAL 2025 backtest" and contradicted the
+// per-ticker/per-session MANIFEST now served via /api/v2/models.
 const getAccuracyColor = (accuracy: number) => {
   if (accuracy >= 80) return 'text-green-400'
   if (accuracy >= 70) return 'text-yellow-400'
   return 'text-gray-500'
+}
+
+// Explicit "model unavailable" panel — rendered in place of a Target box whenever the V6 model
+// is not loaded or returned no finite probability. Never a BULLISH/BEARISH arrow at 50% (A2).
+function ModelUnavailablePanel({ label, reference, compact = false }: { label: string; reference?: string; compact?: boolean }) {
+  return (
+    <div className={`rounded-lg border border-gray-700 bg-gray-900/40 ${compact ? 'p-2' : 'p-3'}`}>
+      <div className="flex justify-between items-center mb-1">
+        <span className="text-gray-400 text-xs font-medium">{label}</span>
+        {reference && <span className="text-xs text-gray-600 font-mono">{reference}</span>}
+      </div>
+      <div className="flex items-center gap-2">
+        <span className="text-yellow-500 text-sm">⚠</span>
+        <span className="text-gray-500 text-sm">model unavailable</span>
+      </div>
+      {!compact && (
+        <div className="text-xs text-gray-600 mt-1">No prediction — V6 intraday model not loaded on the ML server</div>
+      )}
+    </div>
+  )
 }
 
 // Dimension score bar component
@@ -487,8 +511,48 @@ export function TickerSignalCard({
   session,
   isLoading = false
 }: TickerSignalCardProps) {
-  const probA = v6.probability_a || 0.5
-  const probB = v6.probability_b || 0.5
+  // probA/probB are the real model probabilities or null — NEVER coerced to 0.5 (A2).
+  // A box is only rendered as a directional signal when models_loaded && the prob is finite.
+  const probA: number | null = isFiniteNum(v6.probability_a) ? v6.probability_a : null
+  const probB: number | null = isFiniteNum(v6.probability_b) ? v6.probability_b : null
+
+  // Gate-verified extreme-bucket accuracy from /api/v2/models (same source as the dashboard
+  // ModelCarousel / IntradayRecommendation). null => "accuracy unavailable", never a literal.
+  const [accuracy, setAccuracy] = useState<AccuracyData | null>(null)
+  useEffect(() => {
+    if (!symbol) return
+    let cancelled = false
+    const fetchAccuracy = async () => {
+      try {
+        const res = await fetch('/api/v2/models')
+        if (!res.ok) { if (!cancelled) setAccuracy(null); return }
+        const result = await res.json()
+        const v6acc = result.models?.[symbol]?.v6_accuracy
+        if (!cancelled) {
+          if (v6acc && v6acc.verified === true) {
+            setAccuracy({
+              early: isFiniteNum(v6acc.early) ? v6acc.early : null,
+              late: isFiniteNum(v6acc.late) ? v6acc.late : null,
+              verified: true,
+              eval_window: v6acc.eval_window ?? null,
+            })
+          } else {
+            setAccuracy(null)
+          }
+        }
+      } catch {
+        if (!cancelled) setAccuracy(null)
+      }
+    }
+    fetchAccuracy()
+    const interval = setInterval(fetchAccuracy, 60000)
+    return () => { cancelled = true; clearInterval(interval) }
+  }, [symbol])
+
+  // Verified accuracy for the active session — null renders an explicit "unavailable".
+  const verifiedAccuracy: number | null = accuracy
+    ? (session === 'late' ? accuracy.late : accuracy.early)
+    : null
 
   const getActionColor = (action: string) => {
     switch (action) {
@@ -552,7 +616,7 @@ export function TickerSignalCard({
       {session === 'late' ? (
         <div className="mb-4 space-y-2">
           {/* Target B - Primary for Late Session */}
-          {(() => {
+          {(v6.models_loaded && probB != null) ? (() => {
             const isBullish = probB >= 0.5
             const confidence = Math.round(Math.max(probB, 1 - probB) * 100)
             const direction = isBullish ? 'BULLISH' : 'BEARISH'
@@ -581,10 +645,15 @@ export function TickerSignalCard({
                 </div>
               </div>
             )
-          })()}
+          })() : (
+            <ModelUnavailablePanel
+              label="TARGET B: Close vs 11AM"
+              reference={v6.price_11am != null ? `$${v6.price_11am.toFixed(2)}` : undefined}
+            />
+          )}
 
           {/* Target A - Secondary */}
-          {(() => {
+          {(v6.models_loaded && probA != null) ? (() => {
             const isBullish = probA >= 0.5
             const confidence = Math.round(Math.max(probA, 1 - probA) * 100)
             const direction = isBullish ? 'BULLISH' : 'BEARISH'
@@ -606,12 +675,18 @@ export function TickerSignalCard({
                 </div>
               </div>
             )
-          })()}
+          })() : (
+            <ModelUnavailablePanel
+              label="TARGET A: Close vs Open"
+              reference={`$${todayOpen.toFixed(2)}`}
+              compact
+            />
+          )}
         </div>
       ) : (
         /* Early Session - Target A Primary */
         <div className="mb-4">
-          {(() => {
+          {(v6.models_loaded && probA != null) ? (() => {
             const isBullish = probA >= 0.5
             const confidence = Math.round(Math.max(probA, 1 - probA) * 100)
             const direction = isBullish ? 'BULLISH' : 'BEARISH'
@@ -638,7 +713,12 @@ export function TickerSignalCard({
                 </div>
               </div>
             )
-          })()}
+          })() : (
+            <ModelUnavailablePanel
+              label="TARGET A: Close vs Open"
+              reference={`$${todayOpen.toFixed(2)}`}
+            />
+          )}
           <div className="mt-2 p-2 bg-gray-800/50 rounded border border-gray-700">
             <div className="flex justify-between items-center">
               <span className="text-gray-500 text-xs">Target B activates at 12 PM</span>
@@ -650,28 +730,32 @@ export function TickerSignalCard({
         </div>
       )}
 
-      {/* Historical Win Rates */}
-      {v6.action !== 'NO_TRADE' && (
+      {/* Verified accuracy — gate-verified extreme-bucket number for the active session from
+          /api/v2/models (the MANIFEST), NOT a hardcoded per-confidence ladder (A1). /api/v2/models
+          does not serve per-confidence-bucket win rates, so we show the one verified session
+          accuracy with its eval window, or an explicit "unavailable" — never a fabricated number. */}
+      {v6.action !== 'NO_TRADE' && v6.models_loaded && (
         <div className="mb-4 pt-3 border-t border-gray-800">
-          <div className="text-gray-500 text-xs mb-2">If you traded at this confidence in 2025:</div>
-          <div className="grid grid-cols-2 gap-2">
-            <div className="bg-gray-800/50 rounded p-2">
-              <div className="text-gray-500 text-xs mb-1">Target A</div>
-              <div className={`text-lg font-bold ${getAccuracyColor(getTargetAAccuracy(probA))}`}>
-                {getTargetAAccuracy(probA)}%
-              </div>
-              <div className="text-xs text-gray-600">of trades won</div>
-            </div>
-            <div className={`rounded p-2 ${session === 'late' ? 'bg-cyan-900/30 border border-cyan-500/30' : 'bg-gray-800/50'}`}>
-              <div className={`text-xs mb-1 ${session === 'late' ? 'text-cyan-400' : 'text-gray-500'}`}>
-                Target B {session === 'late' && '★'}
-              </div>
-              <div className={`text-lg font-bold ${getAccuracyColor(getTargetBAccuracy(probB))}`}>
-                {getTargetBAccuracy(probB)}%
-              </div>
-              <div className="text-xs text-gray-600">of trades won</div>
-            </div>
+          <div className="text-gray-500 text-xs mb-2">
+            Verified accuracy ({session === 'late' ? 'late' : 'early'} session, {session === 'late' ? 'Target B' : 'Target A'}):
           </div>
+          {isFiniteNum(verifiedAccuracy) ? (
+            <div className="bg-gray-800/50 rounded p-2 flex items-baseline justify-between">
+              <div>
+                <span className={`text-lg font-bold ${getAccuracyColor(Math.round(verifiedAccuracy * 100))}`}>
+                  {Math.round(verifiedAccuracy * 100)}%
+                </span>
+                <span className="ml-1 text-[10px] text-emerald-500 font-normal">verified</span>
+              </div>
+              {accuracy?.eval_window && (
+                <span className="text-[10px] text-gray-600 font-mono">eval {accuracy.eval_window}</span>
+              )}
+            </div>
+          ) : (
+            <div className="bg-gray-800/50 rounded p-2 text-xs text-gray-500">
+              accuracy unavailable
+            </div>
+          )}
         </div>
       )}
 

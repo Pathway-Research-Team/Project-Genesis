@@ -1,8 +1,21 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { spawn } from 'child_process'
 import path from 'path'
+import fs from 'fs'
+
+// [backend 2026-06-13] Added an `available` flag and deleted every fabricated path (council fix A3).
+//   The old route shipped np.random.seed(42) mock features + a generateFallbackPrediction with
+//   hardcoded 0.5/0.3/0.15/0.2 touch probabilities, confidence 0.5, vwap 475, rsi_14 55 — all
+//   served to the ticker page as authoritative "% prob" / "Signal Confidence" under an "(ML)" badge.
+//   Now: a real model output sets available:true; otherwise we return {available:false} (no levels,
+//   no probabilities) and the ticker page renders "unavailable" instead of a confident-looking guess.
+//   Trained models are gitignored and python3/pandas/joblib are absent on Vercel serverless, so the
+//   honest answer in production is almost always available:false — never a fabricated 50%.
+// Reason: a missing model must never masquerade as a real prediction (display-fidelity charter).
+// Revisit: separate backlog re-routes this through the /api/v2 Flask models; until then, gate honestly.
 
 interface MLPrediction {
+  available: true
   date: string
   symbol: string
   vwap: number
@@ -23,7 +36,15 @@ interface MLPrediction {
   }
 }
 
-// Cache predictions for 5 minutes
+interface MLUnavailable {
+  available: false
+  symbol: string
+  reason: string
+}
+
+type MLResponse = MLPrediction | MLUnavailable
+
+// Cache successful predictions for 5 minutes
 let cachedPrediction: MLPrediction | null = null
 let cacheTime: number = 0
 const CACHE_TTL = 5 * 60 * 1000 // 5 minutes
@@ -33,38 +54,48 @@ export async function GET(request: NextRequest) {
   const symbol = searchParams.get('symbol') || 'SPY'
   const currentPrice = parseFloat(searchParams.get('price') || '0')
 
-  // Check cache
+  // Serve a cached real prediction if fresh
   if (cachedPrediction && Date.now() - cacheTime < CACHE_TTL) {
-    // Update levels based on current price if provided
     if (currentPrice > 0) {
-      const updatedPrediction = updateLevelsWithPrice(cachedPrediction, currentPrice)
-      return NextResponse.json(updatedPrediction)
+      return NextResponse.json(updateLevelsWithPrice(cachedPrediction, currentPrice))
     }
     return NextResponse.json(cachedPrediction)
   }
 
-  try {
-    // Run Python inference script
-    const mlPipelinePath = path.join(process.cwd(), 'ml_pipeline')
+  const mlPipelinePath = path.join(process.cwd(), 'ml_pipeline')
 
+  // No trained models present (the *.joblib pickles are gitignored; ml_pipeline/models is absent
+  // on Vercel serverless) -> unavailable, never a default. Check before spawning python at all.
+  const modelsDir = path.join(mlPipelinePath, 'models')
+  if (!fs.existsSync(modelsDir)) {
+    return unavailable(symbol, 'No trained models available on this deployment')
+  }
+
+  try {
     const prediction = await runPythonInference(mlPipelinePath, symbol, currentPrice)
 
-    // Cache the result
+    // Cache the real result
     cachedPrediction = prediction
     cacheTime = Date.now()
 
     return NextResponse.json(prediction)
   } catch (error) {
-    console.error('[ML-Prediction] Error:', error)
-
-    // Return default prediction if ML fails
-    const fallbackPrediction = generateFallbackPrediction(symbol, currentPrice)
-    return NextResponse.json(fallbackPrediction)
+    // python3 spawn failed (no python3/pandas/joblib on Vercel serverless), the inference raised,
+    // or it timed out. Signal unavailable — NEVER a hardcoded fallback prediction.
+    console.error('[ML-Prediction] Unavailable:', error)
+    return unavailable(symbol, error instanceof Error ? error.message : 'ML inference unavailable')
   }
+}
+
+function unavailable(symbol: string, reason: string): NextResponse {
+  const body: MLUnavailable = { available: false, symbol, reason }
+  return NextResponse.json(body)
 }
 
 function runPythonInference(mlPath: string, symbol: string, price: number): Promise<MLPrediction> {
   return new Promise((resolve, reject) => {
+    // No mock features and no hardcoded rsi/vwap: if real features/labels are absent the script
+    // raises so the route returns available:false rather than predicting on fabricated inputs.
     const pythonScript = `
 import sys
 sys.path.insert(0, '${mlPath}')
@@ -73,40 +104,25 @@ import os
 import pandas as pd
 from datetime import datetime
 
-# Set up paths
 os.chdir('${mlPath}')
 
 try:
     from inference import PlanGenerator
-    from config import ALL_FEATURES
     import numpy as np
 
-    # Load latest features if available
     features_path = 'data/features.parquet'
-    if os.path.exists(features_path):
-        features_df = pd.read_parquet(features_path)
-        latest_features = features_df.iloc[-1].to_dict()
-    else:
-        # Use mock features
-        np.random.seed(42)
-        latest_features = {feat: np.random.random() * 2 - 1 for feat in ALL_FEATURES}
-        latest_features['atr_14'] = ${price > 0 ? price * 0.01 : 3.5}
-        latest_features['rsi_14'] = 55
-        latest_features['day_of_week'] = datetime.now().weekday()
-        latest_features['month'] = datetime.now().month
-
-    # Load labels to get VWAP/unit if available
     labels_path = 'data/labels.parquet'
-    if os.path.exists(labels_path):
-        labels_df = pd.read_parquet(labels_path)
-        latest_labels = labels_df.iloc[-1]
-        vwap = float(latest_labels.get('vwap', ${price > 0 ? price : 475}))
-        unit = float(latest_labels.get('unit', ${price > 0 ? price * 0.007 : 3.5}))
-    else:
-        vwap = ${price > 0 ? price : 475}
-        unit = ${price > 0 ? price * 0.007 : 3.5}
+    if not os.path.exists(features_path) or not os.path.exists(labels_path):
+        raise FileNotFoundError('Real feature/label data not available; refusing to predict on mock inputs')
 
-    # Generate prediction
+    features_df = pd.read_parquet(features_path)
+    latest_features = features_df.iloc[-1].to_dict()
+
+    labels_df = pd.read_parquet(labels_path)
+    latest_labels = labels_df.iloc[-1]
+    vwap = float(latest_labels.get('vwap'))
+    unit = float(latest_labels.get('unit'))
+
     generator = PlanGenerator(model_dir='models')
     plan = generator.generate_plan(
         features=latest_features,
@@ -119,7 +135,6 @@ try:
     print(plan.to_json())
 except Exception as e:
     import traceback
-    # Return error as JSON
     error_result = {
         "error": str(e),
         "traceback": traceback.format_exc()
@@ -129,7 +144,7 @@ except Exception as e:
 
     const python = spawn('python3', ['-c', pythonScript], {
       env: { ...process.env },
-      cwd: mlPath
+      cwd: mlPath,
     })
 
     let stdout = ''
@@ -145,7 +160,6 @@ except Exception as e:
 
     python.on('close', (code) => {
       if (code !== 0) {
-        console.error('[ML-Prediction] Python error:', stderr)
         reject(new Error(`Python exited with code ${code}: ${stderr}`))
         return
       }
@@ -153,13 +167,11 @@ except Exception as e:
       try {
         const result = JSON.parse(stdout.trim())
         if (result.error) {
-          console.error('[ML-Prediction] Python error:', result.error)
           reject(new Error(result.error))
           return
         }
-        resolve(result as MLPrediction)
+        resolve({ available: true, ...(result as Omit<MLPrediction, 'available'>) })
       } catch (e) {
-        console.error('[ML-Prediction] Failed to parse output:', stdout)
         reject(new Error('Failed to parse ML output'))
       }
     })
@@ -196,47 +208,7 @@ function updateLevelsWithPrice(prediction: MLPrediction, currentPrice: number): 
         t2: currentPrice - 1.0 * unit,
         t3: currentPrice - 1.5 * unit,
         stop_loss: currentPrice + 1.25 * unit,
-      }
-    }
-  }
-}
-
-function generateFallbackPrediction(symbol: string, price: number): MLPrediction {
-  const vwap = price > 0 ? price : 475
-  const unit = vwap * 0.007
-
-  return {
-    date: new Date().toISOString().split('T')[0],
-    symbol,
-    vwap,
-    unit,
-    levels: {
-      long: {
-        t1: vwap + 0.5 * unit,
-        t2: vwap + 1.0 * unit,
-        t3: vwap + 1.5 * unit,
-        stop_loss: vwap - 1.25 * unit,
       },
-      short: {
-        t1: vwap - 0.5 * unit,
-        t2: vwap - 1.0 * unit,
-        t3: vwap - 1.5 * unit,
-        stop_loss: vwap + 1.25 * unit,
-      }
     },
-    probabilities: {
-      long: { touch_t1: 0.5, touch_t2: 0.3, touch_t3: 0.15, touch_sl: 0.2 },
-      short: { touch_t1: 0.5, touch_t2: 0.3, touch_t3: 0.15, touch_sl: 0.2 }
-    },
-    first_touch_probs: {
-      t1_long: 0.25,
-      t1_short: 0.25,
-      none: 0.5
-    },
-    recommendation: {
-      bias: 'NEUTRAL',
-      confidence: 0.5,
-      rationale: 'Using fallback prediction - ML models not available'
-    }
   }
 }

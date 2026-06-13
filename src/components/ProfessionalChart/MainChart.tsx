@@ -96,7 +96,7 @@ export const MainChart: React.FC<MainChartProps> = ({
   useEffect(() => {
     const canvas = canvasRef.current
     const volumeCanvas = volumeCanvasRef.current
-    if (!canvas || !volumeCanvas || data.length === 0) return
+    if (!canvas || !volumeCanvas) return
 
     // Cancel any pending frame to prevent stale renders
     if (rafIdRef.current) {
@@ -120,6 +120,25 @@ export const MainChart: React.FC<MainChartProps> = ({
     const chartWidth = rect.width - padding.left - padding.right
     const chartHeight = rect.height - padding.top - padding.bottom
     const volChartHeight = volRect.height - 5
+
+    // [backend 2026-06-13] No data (e.g. Polygon outage) -> bare grid + a centered
+    //   "Market data unavailable" label, NOT a blank canvas and NEVER mock candles (council fix A5).
+    // Reason: an empty feed must read as "no data", not as a chart that silently rendered nothing.
+    // Revisit: stable.
+    if (data.length === 0) {
+      drawPriceGrid({ ctx, rect, padding, chartWidth, chartHeight, minPrice: 0, maxPrice: 100, priceRange: 100, isNarrow, gutter })
+      ctx.save()
+      ctx.fillStyle = '#9ca3af'
+      ctx.font = isNarrow ? '12px sans-serif' : '14px sans-serif'
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      ctx.fillText('Market data unavailable', padding.left + chartWidth / 2, padding.top + chartHeight / 2)
+      ctx.restore()
+      if (onVisibleBarCountChange) {
+        onVisibleBarCountChange(0, [])
+      }
+      return
+    }
 
     // Calculate viewport size (how many candle slots are visible)
     const viewportSize = visibleRange.end - visibleRange.start

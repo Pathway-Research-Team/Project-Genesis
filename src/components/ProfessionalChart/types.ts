@@ -1,14 +1,19 @@
 /**
  * V6 ML Prediction data structure
  * Matches the output from /api/v2/trading_directions
+ *
+ * [backend 2026-06-13] probability_a/probability_b are number|null and models_loaded is carried
+ * so MLOverlay can render an explicit "no signal" state instead of a fabricated 50%/NEUTRAL banner
+ * when the model didn't return a probability (council fix A4).
  */
 export interface V6Prediction {
   direction: 'BULLISH' | 'BEARISH' | 'NEUTRAL'
-  probability_a: number  // Close vs Open (Target A)
-  probability_b: number  // Close vs 11AM (Target B)
+  probability_a: number | null  // Close vs Open (Target A) — null when model unavailable
+  probability_b: number | null  // Close vs 11AM (Target B) — null when model unavailable
   confidence: number     // 0-100
   session: 'early' | 'late'
   action: 'BUY_CALL' | 'BUY_PUT' | 'NO_TRADE'
+  models_loaded?: boolean  // true only when a real V6 prediction was produced
 }
 
 export interface ProfessionalChartProps {

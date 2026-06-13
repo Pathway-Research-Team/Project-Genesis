@@ -110,8 +110,17 @@ export function usePolygonData({
 
       console.log(`[usePolygonData] Fetched ${aggregates.length} bars for ${ticker}`);
 
-      // Set the data (service ensures it's not empty)
+      // Set the data
       setData(aggregates);
+
+      // [backend 2026-06-13] When the feed returns zero bars, surface a real error so the
+      //   ticker page's polygonError banner shows a "could not load market data" notice — the
+      //   chart no longer fabricates candles, so an empty feed must be flagged, not hidden (A5).
+      // Reason: silent empty data previously masked a Polygon outage behind a fake chart.
+      // Revisit: stable.
+      if (aggregates.length === 0) {
+        setError(new Error(`No market data returned for ${ticker} (${timeframe})`));
+      }
 
       // Get current price from latest bar
       const latest = aggregates[aggregates.length - 1];

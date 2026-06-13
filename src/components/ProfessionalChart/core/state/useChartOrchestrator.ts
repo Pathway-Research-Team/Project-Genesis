@@ -34,7 +34,16 @@ export function useChartOrchestrator(props: ProfessionalChartProps) {
   const [dataTimeframeForFilter, setDataTimeframeForFilter] = useState('1m')
 
   const chartData = useMemo(() => {
-    let processedData = data.length > 0 ? data : generateMockData(currentPrice)
+    // [backend 2026-06-13] Empty data propagates as empty — DO NOT substitute generateMockData
+    //   random-walk candles, which previously plotted fabricated bars as real ones on a Polygon
+    //   outage (council fix A5). Mock data is only allowed behind an explicit demo flag (off in
+    //   prod); when empty propagates, MainChart renders a bare grid + "Market data unavailable".
+    // Reason: a Polygon outage must surface as "no data", never silently invented candles.
+    // Revisit: stable; remove the demo flag entirely if no demo path needs it.
+    const allowMockData = process.env.NEXT_PUBLIC_CHART_DEMO_DATA === 'true'
+    let processedData = data.length > 0
+      ? data
+      : (allowMockData ? generateMockData(currentPrice) : [])
 
     // Filter out premarket/after-hours for minute-level intraday timeframes only
     // Don't filter 1h+ bars as they span multiple hours and the simple filter removes valid data

@@ -39,12 +39,55 @@ export const MLOverlay: React.FC<MLOverlayProps> = ({
     return null
   }
 
-  const { direction, probability_a, probability_b, confidence, session, action } = v6Prediction
+  const { direction, probability_a, probability_b, confidence, session, action, models_loaded } = v6Prediction
 
   // Determine which probability to show based on session
   const activeProb = session === 'early' ? probability_a : probability_b
-  const activeProbPct = Math.round(activeProb * 100)
   const targetLabel = session === 'early' ? 'Target A: Close > Open' : 'Target B: Close > 11AM'
+
+  // [backend 2026-06-13] When the model didn't return a probability (models_loaded false or the
+  //   active prob is null/non-finite), render an explicit "no signal" banner — NEVER a 50%/NEUTRAL
+  //   banner that looks like a real prediction (council fix A4).
+  // Reason: a missing model must be distinguishable from a real coin-flip on the chart.
+  // Revisit: stable unless the V6Prediction contract changes.
+  const hasSignal = models_loaded !== false && typeof activeProb === 'number' && Number.isFinite(activeProb)
+
+  if (!hasSignal) {
+    return (
+      <div
+        style={{
+          position: 'absolute',
+          top: padding.top,
+          left: padding.left,
+          right: padding.right,
+          pointerEvents: 'none',
+          zIndex: 10,
+        }}
+      >
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px',
+            padding: '6px 12px',
+            backgroundColor: 'rgba(0, 0, 0, 0.7)',
+            borderRadius: '4px',
+            border: '1px solid #6b7280',
+            width: 'fit-content',
+            fontSize: '12px',
+            fontFamily: '-apple-system, BlinkMacSystemFont, sans-serif',
+          }}
+        >
+          <span style={{ color: '#eab308', fontSize: '13px' }}>⚠</span>
+          <span style={{ color: '#9ca3af', fontWeight: 'bold' }}>NO SIGNAL</span>
+          <span style={{ color: '#6b7280' }}>|</span>
+          <span style={{ color: '#9ca3af', fontSize: '11px' }}>V6 model unavailable</span>
+        </div>
+      </div>
+    )
+  }
+
+  const activeProbPct = Math.round(activeProb * 100)
 
   // Color based on direction
   const directionColor = direction === 'BULLISH'
