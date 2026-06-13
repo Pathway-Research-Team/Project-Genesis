@@ -36,6 +36,20 @@ export async function GET(request: Request) {
 
     const data = await response.json()
 
+    // [backend 2026-06-12] Stop fabricating data for missing models.
+    // Reason: defaulting absent probabilities to 0.5, absent signals to NEUTRAL, and
+    //   absent price to 0 made a missing model indistinguishable
+    //   from a real neutral prediction, and td.alignment is an OBJECT
+    //   ({status, direction|intraday/swing, confidence, recommendation?} built at
+    //   ml/server/routes/analysis.py:457-478) — the old string compare against
+    //   'bullish'/'bearish' never matched, rebranding backend CONFLICT as PARTIAL/MEDIUM.
+    //   Nulls are now preserved verbatim and per-timeframe models_loaded flags say
+    //   whether real model numbers are present.
+    // Revisit: R9 adds manifest-sourced model accuracy alongside these flags.
+
+    const isFiniteNumber = (v: unknown): v is number =>
+      typeof v === 'number' && Number.isFinite(v)
+
     // Transform ML server response to match frontend expectations
     const transformed: Record<string, any> = {
       ...data,
@@ -46,42 +60,49 @@ export async function GET(request: Request) {
       for (const [ticker, tickerData] of Object.entries(data.tickers)) {
         const td = tickerData as any
 
-        // Transform intraday data to expected format
+        // Intraday: preserve nulls; models_loaded only when real numbers exist
+        const intradayV6 = td.intraday?.v6 ?? null
+        const intradayLoaded =
+          isFiniteNumber(intradayV6?.target_a_prob) &&
+          isFiniteNumber(intradayV6?.target_b_prob)
         const intraday = td.intraday ? {
-          v6: td.intraday.v6 ? {
-            target_a_prob: td.intraday.v6.target_a_prob ?? 0.5,
-            target_b_prob: td.intraday.v6.target_b_prob ?? 0.5,
-            session: td.intraday.v6.session || 'early',
-            signal: td.intraday.v6.signal || 'NEUTRAL'
+          v6: intradayV6 ? {
+            target_a_prob: intradayV6.target_a_prob ?? null,
+            target_b_prob: intradayV6.target_b_prob ?? null,
+            session: intradayV6.session ?? null,
+            signal: intradayV6.signal ?? null
           } : null,
-          phase4: td.intraday.phase4 || null
+          phase4: td.intraday.phase4 ?? null,
+          models_loaded: intradayLoaded
         } : null
 
-        // Transform swing data to expected format
+        // Swing: preserve nulls; 1d/3d are per-horizon optional on the backend,
+        // so models_loaded keys off the always-present-when-loaded 5d/10d pair
+        const swingV6 = td.swing?.v6_swing ?? null
+        const swingLoaded =
+          isFiniteNumber(swingV6?.prob_5d_up) &&
+          isFiniteNumber(swingV6?.prob_10d_up)
         const swing = td.swing ? {
-          v6_swing: td.swing.v6_swing ? {
-            prob_1d_up: td.swing.v6_swing.prob_1d_up ?? 0.5,
-            prob_3d_up: td.swing.v6_swing.prob_3d_up ?? 0.5,
-            prob_5d_up: td.swing.v6_swing.prob_5d_up ?? 0.5,
-            prob_10d_up: td.swing.v6_swing.prob_10d_up ?? 0.5,
-            signal_1d: td.swing.v6_swing.signal_1d || 'NEUTRAL',
-            signal_3d: td.swing.v6_swing.signal_3d || 'NEUTRAL',
-            signal_5d: td.swing.v6_swing.signal_5d || 'NEUTRAL',
-            signal_10d: td.swing.v6_swing.signal_10d || 'NEUTRAL'
+          v6_swing: swingV6 ? {
+            prob_1d_up: swingV6.prob_1d_up ?? null,
+            prob_3d_up: swingV6.prob_3d_up ?? null,
+            prob_5d_up: swingV6.prob_5d_up ?? null,
+            prob_10d_up: swingV6.prob_10d_up ?? null,
+            signal_1d: swingV6.signal_1d ?? null,
+            signal_3d: swingV6.signal_3d ?? null,
+            signal_5d: swingV6.signal_5d ?? null,
+            signal_10d: swingV6.signal_10d ?? null
           } : null,
-          phase4: td.swing.phase4 || null
+          phase4: td.swing.phase4 ?? null,
+          models_loaded: swingLoaded
         } : null
 
         transformed.tickers[ticker] = {
-          current_price: td.current_price || 0,
+          current_price: td.current_price ?? null,
           intraday,
           swing,
-          alignment: td.alignment ? {
-            status: td.alignment === 'bullish' ? 'ALIGNED' :
-                    td.alignment === 'bearish' ? 'ALIGNED' : 'PARTIAL',
-            direction: td.alignment,
-            confidence: 'MEDIUM'
-          } : null,
+          // Backend alignment object passes through verbatim (ALIGNED/PARTIAL/CONFLICT)
+          alignment: td.alignment ?? null,
           error: td.error
         }
       }

@@ -6,45 +6,53 @@ import { useState, useEffect } from 'react'
 // TYPES
 // ========================
 
+// [backend 2026-06-12] Removed the fabrication layer (probabilities defaulted to 0.5,
+//   signals defaulted to NEUTRAL, price defaulted to 0) and the hardcoded accuracy figures;
+//   widened types so probabilities/signals/price can be null and missing models render
+//   an explicit unavailable state via the API's per-timeframe models_loaded flags.
+// Reason: a missing model was indistinguishable from a real 50%/NEUTRAL prediction,
+//   and the backend alignment object (ALIGNED/PARTIAL/CONFLICT) was being rebranded
+//   upstream, so the CONFLICT card below could never render.
+// Revisit: R9 restores accuracy display sourced from the /models manifest.
+
+type Signal = 'BULLISH' | 'BEARISH' | 'NEUTRAL'
+
 interface IntradayPrediction {
-  target_a_prob: number  // Close > Open
-  target_b_prob: number  // Close > 11 AM
-  session: 'early' | 'late'
-  signal: 'BULLISH' | 'BEARISH' | 'NEUTRAL'
-  accuracy: {
-    early: number
-    late_a: number
-    late_b: number
-  }
+  target_a_prob: number | null  // Close > Open
+  target_b_prob: number | null  // Close > 11 AM
+  session: 'early' | 'late' | null
+  signal: Signal | null
 }
 
 interface SwingPrediction {
-  prob_1d_up?: number
-  prob_3d_up?: number
-  prob_5d_up: number
-  prob_10d_up: number
-  signal_1d?: 'BULLISH' | 'BEARISH' | 'NEUTRAL'
-  signal_3d?: 'BULLISH' | 'BEARISH' | 'NEUTRAL'
-  signal_5d: 'BULLISH' | 'BEARISH' | 'NEUTRAL'
-  signal_10d: 'BULLISH' | 'BEARISH' | 'NEUTRAL'
-  accuracy: {
-    acc_1d?: number
-    acc_3d?: number
-    acc_5d: number
-    acc_10d: number
-  }
+  prob_1d_up: number | null
+  prob_3d_up: number | null
+  prob_5d_up: number | null
+  prob_10d_up: number | null
+  signal_1d: Signal | null
+  signal_3d: Signal | null
+  signal_5d: Signal | null
+  signal_10d: Signal | null
+}
+
+// Mirrors the backend alignment object built at ml/server/routes/analysis.py:457-478
+interface Alignment {
+  status: 'ALIGNED' | 'PARTIAL' | 'CONFLICT'
+  direction?: string       // present when ALIGNED
+  intraday?: string        // present when PARTIAL or CONFLICT
+  swing?: string           // present when PARTIAL or CONFLICT
+  confidence: 'HIGH' | 'MEDIUM' | 'LOW'
+  recommendation?: string  // present when CONFLICT
 }
 
 interface ModelData {
   ticker: string
-  current_price: number
-  intraday?: IntradayPrediction
-  swing?: SwingPrediction
-  alignment?: {
-    status: 'ALIGNED' | 'PARTIAL' | 'CONFLICT'
-    direction?: string
-    confidence: 'HIGH' | 'MEDIUM' | 'LOW'
-  }
+  current_price: number | null
+  intraday?: IntradayPrediction | null
+  intraday_models_loaded: boolean
+  swing?: SwingPrediction | null
+  swing_models_loaded: boolean
+  alignment?: Alignment | null
 }
 
 // ========================
@@ -178,43 +186,36 @@ export function ModelCarousel({ ticker = 'SPY' }: ModelCarouselProps) {
           return
         }
 
-        // Parse intraday
-        const intraday = tickerData?.intraday?.v6 ? {
-          target_a_prob: tickerData.intraday.v6.target_a_prob || 0.5,
-          target_b_prob: tickerData.intraday.v6.target_b_prob || 0.5,
-          session: tickerData.intraday.v6.session || 'early',
-          signal: tickerData.intraday.v6.signal || 'NEUTRAL',
-          accuracy: {
-            early: 0.67,
-            late_a: 0.89,
-            late_b: 0.79
-          }
+        // Parse intraday — nulls pass through; no values are invented
+        const intraday: IntradayPrediction | undefined = tickerData?.intraday?.v6 ? {
+          target_a_prob: tickerData.intraday.v6.target_a_prob ?? null,
+          target_b_prob: tickerData.intraday.v6.target_b_prob ?? null,
+          session: tickerData.intraday.v6.session ?? null,
+          signal: tickerData.intraday.v6.signal ?? null
         } : undefined
 
-        // Parse swing
-        const swing = tickerData?.swing?.v6_swing ? {
-          prob_1d_up: tickerData.swing.v6_swing.prob_1d_up,
-          prob_3d_up: tickerData.swing.v6_swing.prob_3d_up,
-          prob_5d_up: tickerData.swing.v6_swing.prob_5d_up || 0.5,
-          prob_10d_up: tickerData.swing.v6_swing.prob_10d_up || 0.5,
-          signal_1d: tickerData.swing.v6_swing.signal_1d || 'NEUTRAL',
-          signal_3d: tickerData.swing.v6_swing.signal_3d || 'NEUTRAL',
-          signal_5d: tickerData.swing.v6_swing.signal_5d || 'NEUTRAL',
-          signal_10d: tickerData.swing.v6_swing.signal_10d || 'NEUTRAL',
-          accuracy: {
-            acc_1d: ticker === 'SPY' ? 0.623 : ticker === 'QQQ' ? 0.656 : 0.652,
-            acc_3d: ticker === 'SPY' ? 0.78 : ticker === 'QQQ' ? 0.788 : 0.74,
-            acc_5d: ticker === 'SPY' ? 0.775 : ticker === 'QQQ' ? 0.762 : 0.675,
-            acc_10d: ticker === 'SPY' ? 0.70 : ticker === 'QQQ' ? 0.679 : 0.571
-          }
+        // Parse swing — nulls pass through; no values are invented
+        const swing: SwingPrediction | undefined = tickerData?.swing?.v6_swing ? {
+          prob_1d_up: tickerData.swing.v6_swing.prob_1d_up ?? null,
+          prob_3d_up: tickerData.swing.v6_swing.prob_3d_up ?? null,
+          prob_5d_up: tickerData.swing.v6_swing.prob_5d_up ?? null,
+          prob_10d_up: tickerData.swing.v6_swing.prob_10d_up ?? null,
+          signal_1d: tickerData.swing.v6_swing.signal_1d ?? null,
+          signal_3d: tickerData.swing.v6_swing.signal_3d ?? null,
+          signal_5d: tickerData.swing.v6_swing.signal_5d ?? null,
+          signal_10d: tickerData.swing.v6_swing.signal_10d ?? null
         } : undefined
+
+        // [backend 2026-06-12] hardcoded accuracy removed — display returns when sourced from /models manifest (R9)
 
         setData({
           ticker,
-          current_price: tickerData?.current_price || 0,
+          current_price: tickerData?.current_price ?? null,
           intraday,
+          intraday_models_loaded: tickerData?.intraday?.models_loaded === true,
           swing,
-          alignment: tickerData?.alignment
+          swing_models_loaded: tickerData?.swing?.models_loaded === true,
+          alignment: tickerData?.alignment ?? null
         })
         setError(null)
       } catch (err) {
@@ -357,17 +358,17 @@ export function ModelCarousel({ ticker = 'SPY' }: ModelCarouselProps) {
     }
   }
 
-  // Get prediction data for current view
+  // Get prediction data for current view.
+  // Returns null when the model is not loaded or the probability is null —
+  // a missing model must never masquerade as a 50% / NEUTRAL prediction.
   const getPrediction = () => {
     if (view === 'current') {
-      if (!data.intraday) return null
+      if (!data.intraday_models_loaded || !data.intraday) return null
       const prob = data.intraday.session === 'late'
         ? data.intraday.target_b_prob
         : data.intraday.target_a_prob
+      if (prob == null) return null
       const { direction, action, confidence } = getSignalFromProb(prob)
-      const accuracy = data.intraday.session === 'late'
-        ? data.intraday.accuracy.late_b
-        : data.intraday.accuracy.early
       // Use late_b for late session (Close > 11 AM), early for morning
       const modelType = data.intraday.session === 'late' ? 'late_b' : 'early'
       return {
@@ -375,12 +376,11 @@ export function ModelCarousel({ ticker = 'SPY' }: ModelCarouselProps) {
         direction,
         action,
         confidence,
-        accuracy,
         historicalWinRate: getHistoricalWinRate(confidence, modelType),
         target: data.intraday.session === 'late' ? 'Close > 11 AM' : 'Close > Open'
       }
     } else if (view === 'swing1d') {
-      if (!data.swing || data.swing.prob_1d_up === undefined) return null
+      if (!data.swing_models_loaded || !data.swing || data.swing.prob_1d_up == null) return null
       const prob = data.swing.prob_1d_up
       const { direction, action, confidence } = getSignalFromProb(prob)
       return {
@@ -388,12 +388,11 @@ export function ModelCarousel({ ticker = 'SPY' }: ModelCarouselProps) {
         direction,
         action,
         confidence,
-        accuracy: data.swing.accuracy.acc_1d || 0.62,
         historicalWinRate: getHistoricalWinRate(confidence, '1d'),
         target: 'Price tomorrow'
       }
     } else if (view === 'swing3d') {
-      if (!data.swing || data.swing.prob_3d_up === undefined) return null
+      if (!data.swing_models_loaded || !data.swing || data.swing.prob_3d_up == null) return null
       const prob = data.swing.prob_3d_up
       const { direction, action, confidence } = getSignalFromProb(prob)
       return {
@@ -401,12 +400,11 @@ export function ModelCarousel({ ticker = 'SPY' }: ModelCarouselProps) {
         direction,
         action,
         confidence,
-        accuracy: data.swing.accuracy.acc_3d || 0.78,
         historicalWinRate: getHistoricalWinRate(confidence, '3d'),
         target: 'Price in 3 days'
       }
     } else if (view === 'next') {
-      if (!data.swing) return null
+      if (!data.swing_models_loaded || !data.swing || data.swing.prob_5d_up == null) return null
       const prob = data.swing.prob_5d_up
       const { direction, action, confidence } = getSignalFromProb(prob)
       return {
@@ -414,12 +412,11 @@ export function ModelCarousel({ ticker = 'SPY' }: ModelCarouselProps) {
         direction,
         action,
         confidence,
-        accuracy: data.swing.accuracy.acc_5d,
         historicalWinRate: getHistoricalWinRate(confidence, '5d'),
         target: 'Price in 5 days'
       }
     } else {
-      if (!data.swing) return null
+      if (!data.swing_models_loaded || !data.swing || data.swing.prob_10d_up == null) return null
       const prob = data.swing.prob_10d_up
       const { direction, action, confidence } = getSignalFromProb(prob)
       return {
@@ -427,7 +424,6 @@ export function ModelCarousel({ ticker = 'SPY' }: ModelCarouselProps) {
         direction,
         action,
         confidence,
-        accuracy: data.swing.accuracy.acc_10d,
         historicalWinRate: getHistoricalWinRate(confidence, '10d'),
         target: 'Price in 10 days'
       }
@@ -575,7 +571,10 @@ export function ModelCarousel({ ticker = 'SPY' }: ModelCarouselProps) {
           </div>
         ) : (
           <div className="text-center py-8 text-gray-500">
-            {view === 'current' ? 'Intraday model not available' : 'Swing model not available'}
+            <div>{view === 'current' ? 'Intraday model unavailable' : 'Swing model unavailable'}</div>
+            <div className="text-xs text-gray-600 mt-1">
+              No prediction for this timeframe — model not loaded on the ML server
+            </div>
           </div>
         )}
       </div>
@@ -583,7 +582,9 @@ export function ModelCarousel({ ticker = 'SPY' }: ModelCarouselProps) {
       {/* Footer */}
       <div className="px-4 py-2 border-t border-gray-800 bg-gray-900/50">
         <div className="flex justify-between items-center text-xs text-gray-500">
-          <span>{ticker} • ${data.current_price.toFixed(2)}</span>
+          <span>
+            {ticker} • {data.current_price != null ? `$${data.current_price.toFixed(2)}` : 'price unavailable'}
+          </span>
           <span>
             {view === 'current' ? 'V6 Intraday Model' : 'V6 Swing Model'}
           </span>
