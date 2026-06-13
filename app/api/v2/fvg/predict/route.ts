@@ -15,11 +15,14 @@ export const dynamic = 'force-dynamic'
 
 const ML_SERVER_URL = process.env.ML_SERVER_URL || 'https://project-genesis-6roa.onrender.com'
 
+// [backend 2026-06-13] Mirror the live /predict response: it emits probability_bullish
+//   + confidence (no win_probability). winProbability comes from probability_bullish;
+//   null when the model returns no probability (so a missing model is never a fake 50%).
 interface PredictionResult {
   fvg_id: string
-  prediction: 'win' | 'loss'
-  win_probability: number
-  confidence: number
+  prediction: number | null
+  winProbability: number | null
+  confidence: number | null
 }
 
 async function getPrediction(features: Record<string, unknown>): Promise<PredictionResult | null> {
@@ -36,11 +39,14 @@ async function getPrediction(features: Record<string, unknown>): Promise<Predict
     }
 
     const result = await response.json()
+    const winProbability = typeof result.probability_bullish === 'number' && !isNaN(result.probability_bullish)
+      ? result.probability_bullish
+      : null
     return {
       fvg_id: features.fvg_id as string,
-      prediction: result.prediction,
-      win_probability: result.win_probability,
-      confidence: result.confidence,
+      prediction: typeof result.prediction === 'number' ? result.prediction : null,
+      winProbability,
+      confidence: typeof result.confidence === 'number' ? result.confidence : null,
     }
   } catch (error) {
     console.error('[FVG Predict] Failed to get prediction:', error)

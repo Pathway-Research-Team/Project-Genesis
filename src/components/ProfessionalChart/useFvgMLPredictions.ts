@@ -9,14 +9,18 @@ import { CandleData } from './types'
 
 const ML_SERVER_URL = process.env.NEXT_PUBLIC_ML_SERVER_URL || 'https://project-genesis-6roa.onrender.com'
 
-interface MLPredictionResponse {
-  prediction: 'win' | 'loss'
-  win_probability: number
-  confidence: number
-  confidence_tier: 'very_high' | 'high' | 'medium' | 'low'
-  recommendation: 'TRADE' | 'CAUTIOUS' | 'SKIP'
-  model_accuracy: number
-  ticker: string
+// [backend 2026-06-13] Mirror the live /batch_predict response exactly.
+//   It emits {fvg_id, prediction, confidence, probability_bullish, ticker} on success,
+//   or {fvg_id, error, ticker} when no model is loaded / inference fails. There is NO
+//   win_probability, recommendation, confidence_tier, or model_accuracy field — reading
+//   those (as the old interface did) silently produced a fabricated 0.5/0.72.
+interface MLBatchPredictionResult {
+  fvg_id?: string
+  prediction?: number // 1 = bullish, 0 = bearish
+  confidence?: number
+  probability_bullish?: number
+  ticker?: string
+  error?: string
 }
 
 /**
@@ -196,47 +200,68 @@ export function useFvgMLPredictions(
         }
 
         const result = await response.json()
-        const predictions = result.predictions || []
+        const predictions: MLBatchPredictionResult[] = result.predictions || []
 
-        // Create a map of predictions by fvg_id
-        const predictionMap = new Map<string, MLPredictionResponse>()
+        // [backend 2026-06-13] Join by fvg_id, which /batch_predict now echoes back
+        //   (root-cause fix in ml/server/routes/predictions.py). Previously the endpoint
+        //   returned no fvg_id, so this Map was always empty and every dot fell back to a
+        //   fabricated 0.5/0.72. We mark every requested id as fetched (even on error) so
+        //   the debounced effect doesn't loop re-requesting the same patterns.
+        const predictionMap = new Map<string, MLBatchPredictionResult>()
         for (const pred of predictions) {
           if (pred.fvg_id) {
             predictionMap.set(pred.fvg_id, pred)
             fetchedIdsRef.current.add(pred.fvg_id)
           }
         }
+        for (const p of patternsNeedingPrediction) {
+          if (p.id) fetchedIdsRef.current.add(p.id)
+        }
 
         // Merge predictions into patterns
+        let scoredCount = 0
         setPredictedPatterns(patterns.map(pattern => {
-          const pred = pattern.id ? predictionMap.get(pattern.id) : null
-          if (pred) {
-            // Ensure win_probability is a valid number, fallback to 0.5 if NaN/undefined
-            const winProb = typeof pred.win_probability === 'number' && !isNaN(pred.win_probability)
-              ? pred.win_probability
-              : 0.5
+          const pred = pattern.id ? predictionMap.get(pattern.id) : undefined
 
-            // Derive confidence tier if not provided
-            const confidence = typeof pred.confidence === 'number' && !isNaN(pred.confidence) ? pred.confidence : winProb
-            const confidenceTier = pred.confidence_tier ||
-              (confidence >= 0.85 ? 'very_high' : confidence >= 0.7 ? 'high' : confidence >= 0.55 ? 'medium' : 'low')
+          // A real, scored prediction requires probability_bullish from the model.
+          // No probability (error result, missing field, or no result) => explicit unscored.
+          const winProb = pred && typeof pred.probability_bullish === 'number' && !isNaN(pred.probability_bullish)
+            ? pred.probability_bullish
+            : null
+
+          if (pred && winProb !== null) {
+            scoredCount++
+            // probability_bullish IS the model's win probability for this FVG.
+            const confidence = typeof pred.confidence === 'number' && !isNaN(pred.confidence)
+              ? pred.confidence
+              : Math.max(winProb, 1 - winProb)
+            const confidenceTier = confidence >= 0.85 ? 'very_high'
+              : confidence >= 0.7 ? 'high'
+              : confidence >= 0.55 ? 'medium' : 'low'
 
             return {
               ...pattern,
               mlPrediction: {
+                scored: true as const,
                 winProbability: winProb,
-                recommendation: pred.recommendation || (winProb >= 0.7 ? 'TRADE' : winProb >= 0.5 ? 'CAUTIOUS' : 'SKIP'),
-                confidenceTier: confidenceTier as 'very_high' | 'high' | 'medium' | 'low',
-                modelAccuracy: typeof pred.model_accuracy === 'number' && !isNaN(pred.model_accuracy) ? pred.model_accuracy : 0.72,
-              }
+                recommendation: winProb >= 0.7 ? 'TRADE' : winProb >= 0.5 ? 'CAUTIOUS' : 'SKIP',
+                confidenceTier,
+              },
             }
           }
-          // Keep existing prediction if available
+
+          // Keep an existing scored prediction if we already have one for this pattern.
           const existing = predictedPatterns.find(ep => ep.id === pattern.id)
-          return existing?.mlPrediction ? { ...pattern, mlPrediction: existing.mlPrediction } : pattern
+          if (existing?.mlPrediction?.scored) {
+            return { ...pattern, mlPrediction: existing.mlPrediction }
+          }
+
+          // Otherwise mark explicitly unscored so the chart renders a NEUTRAL dot with
+          // no "ML: X% win" label — never a fabricated 0.5/0.72 default.
+          return { ...pattern, mlPrediction: { scored: false as const } }
         }))
 
-        console.log(`[ML Predictions] Fetched ${predictions.length} predictions for ${patternsNeedingPrediction.length} FVGs`)
+        console.log(`[ML Predictions] ${scoredCount} scored / ${patternsNeedingPrediction.length} requested FVGs`)
       } catch (error: any) {
         if (error.name !== 'AbortError') {
           console.warn('[ML Predictions] Failed to fetch:', error.message)

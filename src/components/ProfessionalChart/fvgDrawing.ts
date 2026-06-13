@@ -24,13 +24,21 @@ export interface FvgPattern {
   fib618?: number  // Fibonacci 61.8% level within gap
   expanded?: boolean  // Whether the FVG is expanded to show full details
   id?: string  // Unique identifier for click tracking
-  // ML Prediction fields
-  mlPrediction?: {
-    winProbability: number
-    recommendation: 'TRADE' | 'CAUTIOUS' | 'SKIP'
-    confidenceTier: 'very_high' | 'high' | 'medium' | 'low'
-    modelAccuracy: number
-  }
+  // [backend 2026-06-13] ML prediction shape mirrors the live /batch_predict response.
+  // Reason: the endpoint emits only probability_bullish + confidence (no win_probability/
+  //   model_accuracy). `scored:false` is the explicit unavailable state (no model output for
+  //   this pattern) so the chart can render a NEUTRAL dot with no fabricated 50%/0.72.
+  // Revisit: stable until /batch_predict serves a per-prediction accuracy.
+  mlPrediction?:
+    | {
+        scored: true
+        winProbability: number
+        recommendation: 'TRADE' | 'CAUTIOUS' | 'SKIP'
+        confidenceTier: 'very_high' | 'high' | 'medium' | 'low'
+      }
+    | {
+        scored: false
+      }
 }
 
 /**
@@ -356,13 +364,17 @@ export function drawFvgPatterns(
 
     // If not expanded, just draw a dot indicator
     if (!pattern.expanded) {
-      // Color based on ML prediction if available, otherwise use FVG type
-      let dotColor = pattern.type === 'bullish' ? '#22c55e' : '#ef4444'
-      let borderColor = 'rgba(255, 255, 255, 0.9)'
+      // [backend 2026-06-13] Only a real, scored model output drives dot color/size + label.
+      //   When mlPrediction is absent or scored:false we render a NEUTRAL gray dot with no
+      //   "X% win" label — never a fabricated 50%/0.72. (Display-fidelity charter.)
+      const scored = pattern.mlPrediction?.scored === true
+      const winProb = scored ? (pattern.mlPrediction as { winProbability: number }).winProbability : null
+
+      let dotColor: string
+      let borderColor: string
       let actualRadius = dotRadius
 
-      if (pattern.mlPrediction) {
-        const winProb = pattern.mlPrediction.winProbability
+      if (scored && winProb !== null) {
         if (winProb >= 0.7) {
           // TRADE - bright green, larger dot
           dotColor = '#22c55e'
@@ -378,6 +390,10 @@ export function drawFvgPatterns(
           borderColor = 'rgba(255, 255, 255, 0.5)'
           actualRadius = dotRadius - 1
         }
+      } else {
+        // Unscored / model unavailable - NEUTRAL gray, no label
+        dotColor = '#9ca3af'
+        borderColor = 'rgba(255, 255, 255, 0.5)'
       }
 
       // Draw dot with border
@@ -389,9 +405,9 @@ export function drawFvgPatterns(
       ctx.lineWidth = 2
       ctx.stroke()
 
-      // Draw ML probability label next to dot if available
-      if (pattern.mlPrediction && typeof pattern.mlPrediction.winProbability === 'number' && !isNaN(pattern.mlPrediction.winProbability)) {
-        const prob = Math.round(pattern.mlPrediction.winProbability * 100)
+      // Draw ML probability label next to dot ONLY for a real scored prediction
+      if (scored && winProb !== null && !isNaN(winProb)) {
+        const prob = Math.round(winProb * 100)
         ctx.font = 'bold 9px -apple-system, sans-serif'
         ctx.fillStyle = dotColor
         ctx.textAlign = 'left'
@@ -486,8 +502,8 @@ export function drawFvgPatterns(
     const labelX = xStart + 6
     const labelY = gapTop + 12
 
-    // Expanded label background - taller if ML prediction available
-    const hasML = !!pattern.mlPrediction
+    // Expanded label background - taller only if a real scored ML prediction is present
+    const hasML = pattern.mlPrediction?.scored === true
     const boxHeight = hasML ? 54 : 42
     ctx.fillStyle = 'rgba(0, 0, 0, 0.85)'
     ctx.fillRect(labelX - 3, labelY - 10, 110, boxHeight)
@@ -507,14 +523,17 @@ export function drawFvgPatterns(
     ctx.fillText(`${gapPct}% gap`, labelX, labelY + 12)
 
     // ML Prediction or fallback to validation score
-    const hasValidMLPrediction = pattern.mlPrediction &&
-      typeof pattern.mlPrediction.winProbability === 'number' &&
-      !isNaN(pattern.mlPrediction.winProbability)
+    // [backend 2026-06-13] Only a scored:true prediction prints "ML: X% win"; an
+    //   unscored/unavailable pattern falls through to the validation-score render below.
+    const ml = pattern.mlPrediction?.scored === true ? pattern.mlPrediction : null
+    const hasValidMLPrediction = ml !== null &&
+      typeof ml.winProbability === 'number' &&
+      !isNaN(ml.winProbability)
 
     if (hasValidMLPrediction) {
-      const mlProb = Math.round(pattern.mlPrediction!.winProbability * 100)
-      const mlColor = pattern.mlPrediction!.winProbability >= 0.7 ? '#22c55e' :
-                      pattern.mlPrediction!.winProbability >= 0.5 ? '#f59e0b' : '#ef4444'
+      const mlProb = Math.round(ml!.winProbability * 100)
+      const mlColor = ml!.winProbability >= 0.7 ? '#22c55e' :
+                      ml!.winProbability >= 0.5 ? '#f59e0b' : '#ef4444'
       ctx.fillStyle = mlColor
       ctx.font = 'bold 9px monospace'
       ctx.fillText(`ML: ${mlProb}% win`, labelX, labelY + 24)
@@ -522,7 +541,7 @@ export function drawFvgPatterns(
       // Recommendation
       ctx.font = '8px monospace'
       ctx.fillStyle = mlColor
-      ctx.fillText(pattern.mlPrediction!.recommendation || 'N/A', labelX, labelY + 36)
+      ctx.fillText(ml!.recommendation || 'N/A', labelX, labelY + 36)
     } else {
       // Fallback to validation score
       const confidencePct = (pattern.validationScore * 100).toFixed(0)

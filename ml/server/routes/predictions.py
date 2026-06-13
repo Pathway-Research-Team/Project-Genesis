@@ -142,12 +142,17 @@ def batch_predict():
     fvgs = data['fvgs']
     results = []
 
+    # [backend 2026-06-13] Echo the caller's fvg_id back in each result.
+    # Reason: the chart overlay joins predictions to patterns by fvg_id; without
+    #   the round-trip the join never matches and every dot fell back to a fake 0.5.
+    # Revisit: stable — fvg_id is optional, so callers without it still work (None).
     for fvg in fvgs:
+        fvg_id = fvg.get('fvg_id')
         ticker = fvg.get('ticker', 'SPY').upper()
         model_data = models.get(ticker) or combined_model
 
         if not model_data:
-            results.append({'error': 'No model available', 'ticker': ticker})
+            results.append({'fvg_id': fvg_id, 'error': 'No model available', 'ticker': ticker})
             continue
 
         try:
@@ -159,6 +164,7 @@ def batch_predict():
             prediction = 1 if proba[1] >= 0.5 else 0
 
             results.append({
+                'fvg_id': fvg_id,
                 'prediction': int(prediction),
                 'confidence': float(max(proba)),
                 'probability_bullish': float(proba[1]),
@@ -166,6 +172,6 @@ def batch_predict():
             })
 
         except Exception as e:
-            results.append({'error': str(e), 'ticker': ticker})
+            results.append({'fvg_id': fvg_id, 'error': str(e), 'ticker': ticker})
 
     return jsonify({'predictions': results})
