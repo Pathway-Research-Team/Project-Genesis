@@ -5,9 +5,44 @@ Core prediction logic for V6 intraday model.
 """
 
 import numpy as np
+import pandas as pd
 from ..models.store import intraday_v6_models
-from ..config import EARLY_SESSION_END_HOUR, NEUTRAL_ZONE_LOW, NEUTRAL_ZONE_HIGH
+from ..config import (
+    EARLY_SESSION_LAST_HOUR,
+    NEUTRAL_ZONE_LOW,
+    NEUTRAL_ZONE_HIGH,
+    MARKET_OPEN_HOUR,
+    MARKET_CLOSE_HOUR,
+)
 from .features import build_v6_features
+
+
+# [backend 2026-06-12] Added RTH session filter + hour-11 routed to EARLY models (<=, was <).
+# Reason: training (ml/train_time_split.py:245-247, 262-265) builds features only from the
+# 9:00-16:30 ET bar slice and trains hour 11 into the EARLY split — premarket bars and
+# late-routing of hour 11 were train/serve skews (late scaler time_pct median 0.7692
+# proves late models never saw hour 11).
+# Revisit: stable unless models are retrained with a different session window/split.
+
+def filter_session_bars(hourly_bars: list) -> list:
+    """Keep only bars inside training's session window (9:00-16:30 ET).
+
+    Bars are hour-aligned, so hours 9..16 inclusive reproduces training's
+    9:00-16:30 slice. Do NOT tighten to 9:30 — training includes the 9:00 bar.
+    """
+    return [
+        b for b in hourly_bars
+        if MARKET_OPEN_HOUR <= pd.Timestamp(b['t'], unit='ms', tz='America/New_York').hour <= MARKET_CLOSE_HOUR
+    ]
+
+
+def get_session_for_hour(current_hour: int) -> str:
+    """Session routing — must match training's split (train_time_split.py:262-265).
+
+    early: hour <= 11 (9:30-11:59) — EARLY models, Target A only (prob_b = 0.5).
+    late:  hour >= 12 (12:00-16:00) — LATE models, Targets A and B.
+    """
+    return 'early' if current_hour <= EARLY_SESSION_LAST_HOUR else 'late'
 
 
 def get_v6_prediction(ticker: str, hourly_bars: list, daily_bars: list, current_hour: int):
@@ -36,6 +71,12 @@ def get_v6_prediction(ticker: str, hourly_bars: list, daily_bars: list, current_
     # CRITICAL: Use daily bar open (9:30 AM regular market open) to match training
     today_open = daily_bars[-1]['o']
 
+    # Filter to training's session window (9:00-16:30 ET) — premarket/after-hours
+    # bars would skew first_hour_return, range/position features, bullish_bar_ratio.
+    hourly_bars = filter_session_bars(hourly_bars)
+    if not hourly_bars:
+        return None, None, None, None
+
     # Build features
     result = build_v6_features(hourly_bars, daily_bars, today_open, current_hour)
     if result is None:
@@ -48,9 +89,11 @@ def get_v6_prediction(ticker: str, hourly_bars: list, daily_bars: list, current_
     X = np.nan_to_num(X, nan=0, posinf=0, neginf=0)
 
     # Determine session and get prediction
-    # SPEC: Early session is current_hour < 11, Late session is current_hour >= 11
-    if current_hour < EARLY_SESSION_END_HOUR:
-        session = 'early'
+    # SPEC (amended 2026-06-12): early = hour <= 11, late = hour >= 12 — matches
+    # training (train_time_split.py:262-265) and backtest (backtest_v6.py:199).
+    # Hour 11 is served by EARLY models and emits prob_b = 0.5 / no Target B.
+    session = get_session_for_hour(current_hour)
+    if session == 'early':
         X_scaled = model_data['scaler_early'].transform(X)
         models = model_data['models_early']
         weights = model_data['weights_early']
@@ -58,7 +101,6 @@ def get_v6_prediction(ticker: str, hourly_bars: list, daily_bars: list, current_
         prob_a = sum(m.predict_proba(X_scaled)[0][1] * weights[name] for name, m in models.items())
         prob_b = 0.5  # No Target B in early session
     else:
-        session = 'late'
         X_scaled = model_data['scaler_late'].transform(X)
         models_a = model_data['models_late_a']
         models_b = model_data['models_late_b']

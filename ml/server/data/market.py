@@ -6,10 +6,13 @@ Handles market open/close detection and session progress.
 
 from datetime import datetime, timedelta
 import pytz
+# [backend 2026-06-12] Session boundary: hour 11 is now EARLY (<= EARLY_SESSION_LAST_HOUR).
+# Reason: matches training's split (train_time_split.py:262-265) — late models never saw hour 11.
+# Revisit: stable unless models are retrained with a different session split.
 from ..config import (
     MARKET_OPEN_HOUR, MARKET_OPEN_MINUTE,
     MARKET_CLOSE_HOUR, MARKET_CLOSE_MINUTE,
-    EARLY_SESSION_END_HOUR,
+    EARLY_SESSION_LAST_HOUR,
 )
 
 
@@ -97,10 +100,11 @@ def get_current_hour() -> int:
 def get_session() -> str:
     """Get current session: 'early' or 'late'
 
-    SPEC: Early session = hour < 11, Late session = hour >= 11
+    SPEC (amended 2026-06-12): Early session = hour <= 11 (9:30-11:59),
+    Late session = hour >= 12 (12:00-16:00) — matches training's split.
     """
     hour = get_current_hour()
-    return 'early' if hour < EARLY_SESSION_END_HOUR else 'late'
+    return 'early' if hour <= EARLY_SESSION_LAST_HOUR else 'late'
 
 
 def get_next_trading_day() -> datetime:

@@ -6,9 +6,14 @@ SPEC REFERENCE:
 - MH-2: 15:59:59 ET = OPEN
 - MH-3: 16:00:00 ET = CLOSED
 - MH-4: Weekend = CLOSED
-- SC-1: hour < 11 → "early"
-- SC-2: hour >= 11 → "late"
-- SC-3: session boundaries are 11:00:00 sharp
+- SC-1: hour <= 11 → "early"
+- SC-2: hour >= 12 → "late"
+- SC-3: session boundary is 12:00:00 sharp
+
+[backend 2026-06-12] SC-1/SC-2/SC-3 updated: hour 11 is EARLY (boundary moved 11:00 → 12:00).
+Reason: spec amendment — training (train_time_split.py:262-265) routes hour <= 11 to EARLY
+models; the old tests pinned a train/serve skew.
+Revisit: stable unless models are retrained with a different session split.
 """
 
 import pytest
@@ -100,9 +105,14 @@ class TestSessionClassification:
         with patch('server.data.market.get_now_et', return_value=mock_time(9)):
             assert get_session() == 'early'
 
-    def test_sc2_late_session_hour_11(self, mock_time):
-        """SC-2: hour=11 → "late" (boundary)"""
+    def test_sc1_early_session_hour_11(self, mock_time):
+        """SC-1: hour=11 → "early" (boundary — hour 11 is served by EARLY models)"""
         with patch('server.data.market.get_now_et', return_value=mock_time(11)):
+            assert get_session() == 'early'
+
+    def test_sc2_late_session_hour_12(self, mock_time):
+        """SC-2: hour=12 → "late" (boundary)"""
+        with patch('server.data.market.get_now_et', return_value=mock_time(12)):
             assert get_session() == 'late'
 
     def test_sc2_late_session_hour_14(self, mock_time):
@@ -110,17 +120,17 @@ class TestSessionClassification:
         with patch('server.data.market.get_now_et', return_value=mock_time(14)):
             assert get_session() == 'late'
 
-    def test_sc3_boundary_at_1100(self):
-        """SC-3: Session boundary is at 11:00:00 sharp"""
-        # 10:59:59 should be early
-        time_1059 = ET_TZ.localize(datetime(2025, 1, 6, 10, 59, 59))
-        with patch('server.data.market.get_now_et', return_value=time_1059):
-            # get_session uses hour, so 10:59:59 has hour=10 → early
+    def test_sc3_boundary_at_1200(self):
+        """SC-3: Session boundary is at 12:00:00 sharp (hour 11 inclusive in early)"""
+        # 11:59:59 should be early
+        time_1159 = ET_TZ.localize(datetime(2025, 1, 6, 11, 59, 59))
+        with patch('server.data.market.get_now_et', return_value=time_1159):
+            # get_session uses hour, so 11:59:59 has hour=11 → early
             assert get_session() == 'early'
 
-        # 11:00:00 should be late
-        time_1100 = ET_TZ.localize(datetime(2025, 1, 6, 11, 0, 0))
-        with patch('server.data.market.get_now_et', return_value=time_1100):
+        # 12:00:00 should be late
+        time_1200 = ET_TZ.localize(datetime(2025, 1, 6, 12, 0, 0))
+        with patch('server.data.market.get_now_et', return_value=time_1200):
             assert get_session() == 'late'
 
 

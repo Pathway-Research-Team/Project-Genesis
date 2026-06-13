@@ -8,7 +8,11 @@ from flask import Blueprint, jsonify, request
 from datetime import datetime, timedelta
 import pytz
 
-from ..config import SUPPORTED_TICKERS, POLYGON_API_KEY, EARLY_SESSION_END_HOUR
+# [backend 2026-06-12] Daily lookback 5/10d -> DAILY_LOOKBACK_DAYS (20d); session label hour 11 -> early (<=).
+# Reason: 5 calendar days starved build_v6_features of the 7 daily bars its multi-day features need
+# (forcing NO_TRADE), and training routes hour 11 to the EARLY models (train_time_split.py:262-265).
+# Revisit: stable unless models are retrained with a different session split.
+from ..config import SUPPORTED_TICKERS, POLYGON_API_KEY, EARLY_SESSION_LAST_HOUR, DAILY_LOOKBACK_DAYS
 from ..data.polygon import fetch_hourly_bars, fetch_daily_bars
 from ..data.market import is_market_open, get_now_et, get_current_hour
 from ..v6.predictions import (
@@ -46,13 +50,13 @@ def trading_directions():
         })
 
     today = now_et.strftime('%Y-%m-%d')
-    yesterday = (now_et - timedelta(days=5)).strftime('%Y-%m-%d')
+    yesterday = (now_et - timedelta(days=DAILY_LOOKBACK_DAYS)).strftime('%Y-%m-%d')
 
     result = {
         'generated_at': now_et.isoformat(),
         'market_open': is_open,
         'current_hour': current_hour,
-        'session': 'early' if current_hour < EARLY_SESSION_END_HOUR else 'late',
+        'session': 'early' if current_hour <= EARLY_SESSION_LAST_HOUR else 'late',
         'tickers': {}
     }
 
@@ -139,11 +143,11 @@ def daily_signals():
     now_et = get_now_et()
     current_hour = now_et.hour
     today = now_et.strftime('%Y-%m-%d')
-    yesterday = (now_et - timedelta(days=10)).strftime('%Y-%m-%d')
+    yesterday = (now_et - timedelta(days=DAILY_LOOKBACK_DAYS)).strftime('%Y-%m-%d')
 
     result = {
         'generated_at': now_et.isoformat(),
-        'session': 'early' if current_hour < EARLY_SESSION_END_HOUR else 'late',
+        'session': 'early' if current_hour <= EARLY_SESSION_LAST_HOUR else 'late',
         'tickers': {}
     }
 

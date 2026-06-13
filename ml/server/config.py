@@ -40,15 +40,28 @@ NEUTRAL_ZONE_HIGH = 0.75
 # =============================================================================
 # SESSION BOUNDARIES (SPEC COMPLIANT)
 # =============================================================================
-# Early session: hour < 11 (9:30 AM - 10:59 AM)
-# Late session: hour >= 11 (11:00 AM - 4:00 PM)
-EARLY_SESSION_END_HOUR = 11
+# [backend 2026-06-12] Renamed EARLY_SESSION_END_HOUR -> EARLY_SESSION_LAST_HOUR; added DAILY_LOOKBACK_DAYS.
+# Reason: Train/serve parity — training (train_time_split.py:262-265) routes hour <= 11 to EARLY models
+#         (late scaler time_pct median 0.7692 proves late models never saw hour 11); daily-bar lookback of
+#         5 calendar days starved build_v6_features of the 7 daily bars the multi-day features require.
+# Revisit: stable unless models are retrained with a different session split.
+#
+# Early session: hour <= 11 (9:30 AM - 11:59 AM) — served by EARLY models.
+#   Hour 11 is EARLY: it emits prob_b = 0.5 / no Target B (Target B = close vs 11 AM
+#   is not yet meaningful while the 11 o'clock hour is still forming).
+# Late session: hour >= 12 (12:00 PM - 4:00 PM) — served by LATE models (Targets A and B).
+EARLY_SESSION_LAST_HOUR = 11
 
 # Market hours
 MARKET_OPEN_HOUR = 9
 MARKET_OPEN_MINUTE = 30
 MARKET_CLOSE_HOUR = 16
 MARKET_CLOSE_MINUTE = 0
+
+# Daily-bar fetch lookback (calendar days). Multi-day V6 features (return_5d,
+# volatility_5d, streaks) need >= 7 daily bars; 20 calendar days guarantees that
+# across weekends and holidays. /mtf and /swing keep their own 90-day lookback.
+DAILY_LOOKBACK_DAYS = 20
 
 # =============================================================================
 # VOLATILITY THRESHOLDS

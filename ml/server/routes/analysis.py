@@ -9,7 +9,20 @@ from datetime import datetime, timedelta
 import pytz
 import pandas as pd
 
-from ..config import SUPPORTED_TICKERS, POLYGON_API_KEY, EARLY_SESSION_END_HOUR
+# [backend 2026-06-12] Daily lookback 5/10d -> DAILY_LOOKBACK_DAYS (20d) on /northstar /rpe /replay
+# (/mtf and /swing keep 90d); session label hour 11 -> early (<=); replay hourly filter lower-bounded
+# at the 9:00 session open to match training's 9:00-16:30 slice.
+# Reason: 5-day lookback starved build_v6_features of the 7 daily bars it needs; training routes
+# hour 11 to EARLY models (train_time_split.py:262-265) and never sees premarket bars (:245-247).
+# Revisit: stable unless models are retrained with a different session window/split.
+from ..config import (
+    SUPPORTED_TICKERS,
+    POLYGON_API_KEY,
+    EARLY_SESSION_LAST_HOUR,
+    DAILY_LOOKBACK_DAYS,
+    MARKET_OPEN_HOUR,
+    MARKET_CLOSE_HOUR,
+)
 from ..data.polygon import fetch_hourly_bars, fetch_daily_bars, fetch_minute_bars
 from ..data.market import get_now_et, get_current_hour
 from ..v6.predictions import get_v6_prediction
@@ -36,7 +49,7 @@ def northstar_analysis():
 
     now_et = get_now_et()
     today = now_et.strftime('%Y-%m-%d')
-    yesterday = (now_et - timedelta(days=5)).strftime('%Y-%m-%d')
+    yesterday = (now_et - timedelta(days=DAILY_LOOKBACK_DAYS)).strftime('%Y-%m-%d')
 
     try:
         # Fetch data
@@ -102,11 +115,11 @@ def rpe_analysis():
     now_et = get_now_et()
     current_hour = now_et.hour
     today = now_et.strftime('%Y-%m-%d')
-    yesterday = (now_et - timedelta(days=5)).strftime('%Y-%m-%d')
+    yesterday = (now_et - timedelta(days=DAILY_LOOKBACK_DAYS)).strftime('%Y-%m-%d')
 
     result = {
         'generated_at': now_et.isoformat(),
-        'session': 'early' if current_hour < EARLY_SESSION_END_HOUR else 'late',
+        'session': 'early' if current_hour <= EARLY_SESSION_LAST_HOUR else 'late',
         'tickers': {}
     }
 
@@ -336,7 +349,7 @@ def multi_timeframe_analysis():
     result = {
         'generated_at': now_et.isoformat(),
         'analysis_type': 'MULTI_TIMEFRAME',
-        'session': 'early' if current_hour < EARLY_SESSION_END_HOUR else 'late',
+        'session': 'early' if current_hour <= EARLY_SESSION_LAST_HOUR else 'late',
         'tickers': {}
     }
 
@@ -509,8 +522,8 @@ def replay_mode():
     if hour is None:
         return jsonify({'error': 'hour parameter required (9-15)'}), 400
 
-    yesterday = (datetime.strptime(date_str, '%Y-%m-%d') - timedelta(days=10)).strftime('%Y-%m-%d')
-    session = 'early' if hour < EARLY_SESSION_END_HOUR else 'late'
+    yesterday = (datetime.strptime(date_str, '%Y-%m-%d') - timedelta(days=DAILY_LOOKBACK_DAYS)).strftime('%Y-%m-%d')
+    session = 'early' if hour <= EARLY_SESSION_LAST_HOUR else 'late'
 
     result = {
         'replay_date': date_str,
@@ -524,10 +537,13 @@ def replay_mode():
             hourly_bars = fetch_hourly_bars(ticker, date_str, date_str)
             daily_bars = fetch_daily_bars(ticker, yesterday, date_str)
 
-            # Filter hourly bars up to the specified hour
+            # Filter hourly bars to training's session window (9:00-16:30 ET),
+            # up to the specified replay hour — premarket bars would skew features.
             filtered_bars = [
                 b for b in hourly_bars
-                if pd.Timestamp(b['t'], unit='ms', tz='America/New_York').hour <= hour
+                if MARKET_OPEN_HOUR
+                <= pd.Timestamp(b['t'], unit='ms', tz='America/New_York').hour
+                <= min(hour, MARKET_CLOSE_HOUR)
             ]
 
             if not daily_bars:

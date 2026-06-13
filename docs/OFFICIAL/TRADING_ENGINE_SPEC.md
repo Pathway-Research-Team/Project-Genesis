@@ -76,8 +76,8 @@
 
 | Rule | DO | DON'T |
 |------|-----|-------|
-| Early Session (before 11 AM) | Use Target A probability | Use Target B probability |
-| Late Session (11 AM - 4 PM) | Use Target B probability | Use Target A probability |
+| Early Session (through 11 AM hour, i.e. hour <= 11) | Use Target A probability | Use Target B probability |
+| Late Session (12 PM - 4 PM) | Use Target B probability | Use Target A probability |
 | Pre-market (before 9:30 AM) | Output NO_TRADE | Generate any trade signal |
 | After-hours (after 4 PM) | Output NO_TRADE | Generate any trade signal |
 
@@ -101,12 +101,19 @@ IF market_closed:
     THEN action = "NO_TRADE"
     THEN reason = "Market is closed"
 
-IF current_hour < 11:
+IF current_hour <= 11:
     THEN session = "early"
     THEN action_prob = probability_a (Target A: Close > Open)
-ELSE:
+    (hour 11 emits prob_b = 0.5 — no Target B while the 11 AM hour is forming)
+ELSE:  # current_hour >= 12
     THEN session = "late"
     THEN action_prob = probability_b (Target B: Close > 11 AM)
+```
+
+[architect 2026-06-12] Hour-11 boundary corrected to match trained models (late scaler
+time_pct median 0.7692 proves late models never saw hour 11); was a train/serve skew.
+
+```
 
 IF action_prob >= 0.25 AND action_prob <= 0.75:
     THEN action = "NO_TRADE"

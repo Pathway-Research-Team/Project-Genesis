@@ -25,9 +25,12 @@ This document maps every spec rule to its corresponding test(s), ensuring full c
 
 | Spec ID | Rule | Test Name | File | Status |
 |---------|------|-----------|------|--------|
-| SC-1 | hour < 11 → "early" | `test_sc1_early_session_hour_10`, `test_sc1_early_session_hour_9` | tests/unit/test_session.py | ✅ |
-| SC-2 | hour >= 11 → "late" | `test_sc2_late_session_hour_11`, `test_sc2_late_session_hour_14` | tests/unit/test_session.py | ✅ |
-| SC-3 | Boundary at 11:00:00 | `test_sc3_boundary_at_1100` | tests/unit/test_session.py | ✅ |
+| SC-1 | hour <= 11 → "early" | `test_sc1_early_session_hour_10`, `test_sc1_early_session_hour_9`, `test_sc1_early_session_hour_11` | tests/unit/test_session.py | ✅ |
+| SC-2 | hour >= 12 → "late" | `test_sc2_late_session_hour_12`, `test_sc2_late_session_hour_14` | tests/unit/test_session.py | ✅ |
+| SC-3 | Boundary at 12:00:00 | `test_sc3_boundary_at_1200` | tests/unit/test_session.py | ✅ |
+| SC-4 | Serving session routing (hour <= 11 → early, hour >= 12 → late) matches training split for every market hour 9-16 | `test_serving_routing_matches_training`, `test_market_get_session_matches_training`, `test_hour_11_routes_to_early_models` | tests/unit/test_session_routing.py | ✅ |
+
+*[architect 2026-06-12] SC-1/SC-2/SC-3 amended: hour 11 is EARLY (boundary moved 11:00 → 12:00) to match the trained models; SC-4 added to pin train/serve session-routing parity.*
 
 ---
 
