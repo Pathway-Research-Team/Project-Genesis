@@ -5,53 +5,24 @@ Loads all ML models at server startup.
 """
 
 import os
-import json
 import pickle
 from ..config import MODELS_DIR, SUPPORTED_TICKERS, ACTIVE_MODEL_VERSION
 from . import store
+from . import manifest as manifest_reader
 
 
-# [ml-engineer 2026-06-12] Prefer gate-verified holdout metrics from
-# ml/v6_models/MANIFEST.json (written only by ml/promote_models.py) over the
-# pickles' self-reported acc_* values; self-claims are labeled as unverified.
-def _load_manifest():
-    manifest_path = os.path.join(MODELS_DIR, 'MANIFEST.json')
-    if os.path.exists(manifest_path):
-        try:
-            with open(manifest_path) as f:
-                return json.load(f)
-        except Exception:
-            pass
-    return {}
-
-
-def _manifest_metrics_line(manifest, filename):
-    """One-line verified holdout summary for a model file, or None."""
-    entry = manifest.get(filename)
-    if not isinstance(entry, dict):
-        return None
-    metrics = entry.get('holdout_metrics')
-    if not isinstance(metrics, dict) or not metrics:
-        return None
-    parts = []
-    for unit, m in metrics.items():
-        if not isinstance(m, dict):
-            continue
-        acc = m.get('extreme_bucket_acc')
-        pop = m.get('bucket_population_days')
-        if acc is None:
-            parts.append(f"{unit}: -- (pop {pop})")
-        else:
-            parts.append(f"{unit}: {acc:.1%} extreme-bucket (pop {pop}d)")
-    if not parts:
-        return None
-    return "verified holdout — " + ", ".join(parts)
+# [ml-engineer 2026-06-13] Manifest reading moved to ml/server/models/manifest.py
+# so the /models endpoint and startup logging share one gate-verified source.
+# Reason: council fix D3 — /models must report manifest extreme-bucket accuracy,
+#   not the pickles' self-reported acc_* (which default to 0); avoid two copies
+#   of the manifest-parsing logic.
+# Revisit: stable unless MANIFEST.json schema changes in ml/promote_models.py.
 
 
 def load_all_models():
     """Load all available models on startup"""
     print("Loading ML models...")
-    manifest = _load_manifest()
+    manifest = manifest_reader.load_manifest()
 
     # Load V6 time-split models (primary production models)
     print("\nLoading V6 Time-Split Intraday models...")
@@ -63,7 +34,7 @@ def load_all_models():
                 with open(v6_path, 'rb') as f:
                     store.intraday_v6_models[ticker] = pickle.load(f)
                 print(f"  ✓ {ticker} V6 model loaded")
-                manifest_line = _manifest_metrics_line(manifest, v6_filename)
+                manifest_line = manifest_reader.metrics_line(manifest, v6_filename)
                 if manifest_line:
                     print(f"      {manifest_line}")
                 else:
@@ -91,7 +62,7 @@ def load_all_models():
                 with open(swing_path, 'rb') as f:
                     store.swing_v6_models[ticker] = pickle.load(f)
                 print(f"  ✓ {ticker} SWING {version} model loaded")
-                manifest_line = _manifest_metrics_line(manifest, os.path.basename(swing_path))
+                manifest_line = manifest_reader.metrics_line(manifest, os.path.basename(swing_path))
                 if manifest_line:
                     print(f"      {manifest_line}")
                 else:
