@@ -4,11 +4,21 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { polygonService } from '../services/polygonService';
 import { NormalizedChartData } from '../types/polygon';
 
+// [backend 2026-06-13] price/changePercent are nullable; carry a freshness signal (council A6 + A12).
+// Reason: pre-open/off-hours snap.min.c is literally 0, so `?? 0` rendered $0.00 / -100% as an
+//   authoritative price (A6); and a REST daily close (Friday) was painted under a green LIVE badge
+//   on a Saturday (A12). price is null when no positive feed value exists; isLive is true only when
+//   a fresh per-minute (intraday) bar backs the price, false when it's the last daily/REST close.
+// Revisit: stable unless the snapshot endpoint shape changes.
 interface TickerSnapshot {
   symbol: string;
-  price: number;
-  change: number;
-  changePercent: number;
+  price: number | null;
+  change: number | null;
+  changePercent: number | null;
+  // Freshness: true => price is backed by a fresh intraday (per-minute) bar; false => stale daily/REST close.
+  isLive: boolean;
+  // ms epoch of the last intraday bar backing the price, or null when price is a daily/REST close.
+  lastTradeTs: number | null;
   volume: string;
   volumeNum: number;
   volumeHigh1M: number;
@@ -70,11 +80,26 @@ export function useMultiTickerData(
       try {
         const snap = await polygonService.getSnapshot(symbol);
         if (snap) {
-          const price = snap.min?.c ?? snap.day?.c ?? 0;
+          // [backend 2026-06-13] A6: `?? 0` does NOT fall through on 0, and pre-open/off-hours
+          // snap.min.c is literally 0 — so guard for a positive value and fall back to the
+          // daily close (Friday's close on a weekend). price is null only when neither feed
+          // value is positive (do NOT fabricate $0.00 / -100%).
+          const minLive = (snap.min?.c && snap.min.c > 0) ? snap.min.c : null;
+          const dayClose = (snap.day?.c && snap.day.c > 0) ? snap.day.c : null;
+          const price: number | null = minLive ?? dayClose;
+          // A12: only an intraday (per-minute) bar is "live"; a daily-close fallback is stale.
+          const isLive = minLive != null;
+          const lastTradeTs = (isLive && snap.min?.t && snap.min.t > 0) ? snap.min.t : null;
           const prevClose = snap.prevDay?.c ?? snap.day?.o ?? price;
 
-          const change = price - prevClose;
-          const changePercent = (change / prevClose) * 100;
+          // Short-circuit the change math to null when price is null, else NaN propagates and the
+          // dashboard's isFiniteNum gate would still render a fabricated value.
+          const change =
+            price != null && prevClose != null ? price - prevClose : null;
+          const changePercent =
+            change != null && prevClose != null && prevClose !== 0
+              ? (change / prevClose) * 100
+              : null;
           const volumeNum = snap.day?.v ?? 0;
           const volumeStr = formatCompact(volumeNum);
           const volumeHigh1M = await getOrFetch1MVolumeHigh(symbol);
@@ -87,15 +112,17 @@ export function useMultiTickerData(
             price,
             change,
             changePercent,
+            isLive,
+            lastTradeTs,
             volume: volumeStr,
             volumeNum,
             volumeHigh1M,
             volumeHigh1MStr,
             volumeHigh1MArrow,
-            open: snap.day?.o ?? price,
-            high: snap.day?.h ?? price,
-            low: snap.day?.l ?? price,
-            prevClose,
+            open: snap.day?.o ?? price ?? 0,
+            high: snap.day?.h ?? price ?? 0,
+            low: snap.day?.l ?? price ?? 0,
+            prevClose: prevClose ?? 0,
           };
         }
       } catch (e) {
@@ -112,10 +139,13 @@ export function useMultiTickerData(
 
       const latest = daily[daily.length - 1];
       const prev = daily[daily.length - 2];
-      const price = latest.close;
+      // [backend 2026-06-13] A6/A12: the aggregates path is always a daily REST close — never
+      // live. Guard the price as positive-or-null and mark the snapshot stale (isLive:false).
+      const price: number | null = latest.close > 0 ? latest.close : null;
       const prevClose = prev.close;
-      const change = price - prevClose;
-      const changePercent = (change / prevClose) * 100;
+      const change = price != null ? price - prevClose : null;
+      const changePercent =
+        change != null && prevClose !== 0 ? (change / prevClose) * 100 : null;
 
       const volumeNum = latest.volume || 0;
       const volumeStr = formatCompact(volumeNum);
@@ -130,6 +160,8 @@ export function useMultiTickerData(
         price,
         change,
         changePercent,
+        isLive: false,        // daily REST close — never a fresh intraday trade
+        lastTradeTs: null,
         volume: volumeStr,
         volumeNum,
         volumeHigh1M,

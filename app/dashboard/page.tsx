@@ -476,12 +476,31 @@ export default function Dashboard() {
             {marketStatus.toUpperCase()}
           </span>
           <span className="text-gray-500">{currentTime.toLocaleTimeString()}</span>
-          {wsConnected && (
-            <span className="flex items-center gap-1 text-xs text-green-500">
-              <span className="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse"></span>
-              LIVE
-            </span>
-          )}
+          {/* [backend 2026-06-13] A12: green LIVE only when a fresh WS trade actually backs a price.
+              A connected socket with no trades (weekends/off-hours) is "delayed", not LIVE — never
+              paint green over a Friday close on a Saturday. wsFresh tracks any ticker with a WS trade
+              inside the same 60s window the per-card price logic uses; currentTime drives re-eval. */}
+          {(() => {
+            const wsFresh =
+              wsConnected &&
+              Array.from(livePrices.values()).some(
+                (d) => currentTime.getTime() - d.lastUpdate < 60000
+              )
+            if (wsFresh) {
+              return (
+                <span className="flex items-center gap-1 text-xs text-green-500">
+                  <span className="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse"></span>
+                  LIVE
+                </span>
+              )
+            }
+            return (
+              <span className="flex items-center gap-1 text-xs text-gray-500">
+                <span className="w-1.5 h-1.5 rounded-full bg-gray-500"></span>
+                {wsConnected ? 'DELAYED' : 'OFFLINE'}
+              </span>
+            )
+          })()}
           <button
             onClick={() => router.push('/replay')}
             className="ml-4 px-3 py-1 bg-purple-500/20 text-purple-400 hover:bg-purple-500/30 rounded-lg text-sm font-medium transition-colors"
