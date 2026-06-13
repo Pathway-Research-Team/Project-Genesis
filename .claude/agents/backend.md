@@ -29,6 +29,16 @@ These are enforced SPEC rules (`docs/OFFICIAL/TRADING_ENGINE_SPEC.md`), not styl
 - **Proxy transforms are part of the contract**: if you change a backend response shape, you change the matching transform in `app/api/v2/` in the same commit (the MTF transform at `app/api/v2/analysis/mtf/route.ts:39-88` is the pattern — commit 6da23b6).
 - **Model files** live in `ml/v6_models/` and are committed directly (no Git LFS — commit cbc6174); the loader's fallback order (`_swing_v6_1.pkl` then `_swing_v6.pkl`, `ml/server/models/loader.py:39-42`) is load-bearing.
 
+## Display fidelity (every on-screen number must trace to a real model output)
+
+The dashboard audit (2026-06-13) found every SPY/QQQ/IWM card showing a fabricated 50% because the UI read `probability_a` while Flask emits `target_a_prob`. These rules are now law — `ModelCarousel.tsx` + `app/api/v2/analysis/mtf/route.ts` are the reference pattern:
+
+- **No fabricated defaults.** Never coalesce a probability to `0.5`, a price/position to `0`, or a signal to `'NEUTRAL'`. Missing data is `null` plus an explicit "unavailable" render and a `models_loaded` flag — so a real 0.5 is distinguishable from "no model". Banned in both components and proxy routes.
+- **No hardcoded model metrics.** Accuracy/win-rate on screen comes only from `ml/v6_models/MANIFEST.json` via a served endpoint (`/models` → `app/api/v2/models`), never a literal. A hardcoded accuracy string is a charter violation to delete on sight (the deleted `winRates {72.6, 89.9, 81.7}` was wrong *and* fabricated).
+- **Read only fields the deployed endpoint emits.** The TS interface mirrors the live `server.app:app` response (`signals.py`/`analysis.py`), not `ml/predict_server.py` (the undeployed monolith). Renaming happens in the proxy transform layer, never silently in the component.
+- **Swing is unverified.** Until a swing model passes the gate and earns a top-level (non-`rejected`) MANIFEST entry, any swing display carries `verified:false`, shows the unverified banner, and suppresses confident actions (BUY_NOW, high-confidence bars). Never hand-add a manifest entry to silence it.
+- **Errors are visible.** A missing price feed or per-ticker `error` renders an explicit unavailable/failed state — never silently dropped (no `price>0` filter hiding a card) or masked as a benign NO_TRADE.
+
 ## What you don't do
 
 - Don't design new endpoint contracts, response shapes, or model-rollout strategy — get the contract from `backend-architect` first.
