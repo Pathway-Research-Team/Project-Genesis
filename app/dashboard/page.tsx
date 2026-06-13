@@ -9,26 +9,48 @@ import { SwingRecommendation, type SwingData } from '@/components/SwingRecommend
 import { IntradayRecommendation } from '@/components/IntradayRecommendation'
 import { polygonWebSocketService, Trade } from '@/services/polygonWebSocket'
 
+// [backend 2026-06-13] Aligned to the real /api/v2/trading-directions contract (council fix D2).
+// Reason: this interface declared keys (probability_a/probability_b non-null, model_accuracy,
+//   current_price, position_pct, stop_loss, take_profit, confidence, today_change_pct) the proxy
+//   never sends — so every read silently fell back to a fabricated 0.5 coin-flip / $0 / 0%.
+//   The proxy emits probability_a/probability_b/probability as a real number OR null, an
+//   active_target string, and a models_loaded boolean that distinguishes "model down" from
+//   a genuine neutral. Price now comes only from the live websocket / polygon feed, never the
+//   trading-directions payload, and verified accuracy comes from /api/v2/models.
+// Revisit: stable unless the proxy transform in app/api/v2/trading-directions/route.ts changes.
 interface TickerDirection {
   action: 'LONG' | 'SHORT' | 'NO_TRADE'
-  reason: string
-  probability_a: number
-  probability_b: number
-  bucket: string
-  position_pct: number
-  confidence: number
-  current_price: number
-  today_open: number
+  reason: string | null
+  probability_a: number | null
+  probability_b: number | null
+  probability: number | null
+  active_target: 'A' | 'B' | null
+  bucket: string | null
+  today_open: number | null
   price_11am: number | null
-  today_change_pct: number
-  stop_loss: number | null
-  take_profit: number | null
-  session: 'early' | 'late'
-  model_accuracy: {
-    early: number
-    late_a: number
-    late_b: number
-  }
+  session: 'early' | 'late' | null
+  multipliers: Record<string, number> | null
+  models_loaded: boolean
+  error?: string
+}
+
+// Per-ticker gate-verified accuracy from /api/v2/models. v6_accuracy is present only when
+// v6_loaded is true; it is verified:true with manifest numbers, or verified:false otherwise.
+interface ModelAccuracy {
+  early: number | null
+  late: number | null
+  verified: boolean
+  source?: string
+  eval_window?: string | null
+  sha256?: string | null
+}
+interface ModelStatus {
+  v6_loaded: boolean
+  v6_accuracy?: ModelAccuracy
+}
+interface ModelsResponse {
+  active_version?: string
+  models?: Record<string, ModelStatus>
 }
 
 // Convert LONG/SHORT to user-friendly actions
@@ -50,15 +72,16 @@ const getActionDescription = (action: string, session: 'early' | 'late', price11
   return action === 'LONG' ? 'Bullish signal - expecting price to rise' : 'Bearish signal - expecting price to fall'
 }
 
+// Top-level shape from app/api/v2/trading-directions/route.ts. The proxy no longer
+// synthesizes the best-ticker / summary / ET-clock fields (Flask never produced them).
 interface TradingData {
-  current_time_et: string
-  session: 'early' | 'late'
+  generated_at: string | null
+  current_hour: number | null
+  session: 'early' | 'late' | null
   market_open: boolean
   tickers: Record<string, TickerDirection>
-  best_ticker: string | null
-  summary: {
-    recommendation: string
-  }
+  action?: string
+  reason?: string
 }
 
 const SYMBOLS = ['SPY', 'QQQ', 'IWM', 'UVXY']
@@ -133,6 +156,8 @@ export default function Dashboard() {
   const [wsConnected, setWsConnected] = useState(false)
   const [swingDataMap, setSwingDataMap] = useState<Map<string, SwingData>>(new Map())
   const [intradayDataMap, setIntradayDataMap] = useState<Map<string, any>>(new Map())
+  // Gate-verified extreme-bucket accuracy per ticker from /api/v2/models (null when proxy down).
+  const [modelsData, setModelsData] = useState<ModelsResponse | null>(null)
 
   // Get current hour in ET for signal locking
   const getCurrentHourET = () => {
@@ -183,6 +208,29 @@ export default function Dashboard() {
 
     fetchDirections()
     const interval = setInterval(fetchDirections, 60000)
+    return () => clearInterval(interval)
+  }, [])
+
+  // Fetch gate-verified model accuracy (council fix D2/D3). On any non-ok / network
+  // failure we leave modelsData null and the UI renders "accuracy unavailable" — never a literal.
+  useEffect(() => {
+    const fetchModels = async () => {
+      try {
+        const response = await fetch('/api/v2/models')
+        if (response.ok) {
+          const data: ModelsResponse = await response.json()
+          setModelsData(data)
+        } else {
+          setModelsData(null)
+        }
+      } catch (err) {
+        console.error('Failed to fetch model accuracy:', err)
+        setModelsData(null)
+      }
+    }
+
+    fetchModels()
+    const interval = setInterval(fetchModels, 60000)
     return () => clearInterval(interval)
   }, [])
 
@@ -297,49 +345,79 @@ export default function Dashboard() {
     }
   }, [])
 
-  // Combine polygon data with ML signals and live WebSocket prices
+  // Combine polygon data with ML signals and live WebSocket prices.
+  // [backend 2026-06-13] No fabrication: probabilities are the real number or null,
+  // price comes only from the websocket/polygon feed (never the ML payload), and no ticker
+  // is dropped for a missing price — a price-unavailable card renders instead. Verified
+  // accuracy is sourced from /api/v2/models per active session.
+  const isFiniteNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+
   const tickers = useMemo(() => {
     return SYMBOLS.map(symbol => {
       const polygonData = polygonTickers.get(symbol)
       const mlData = tradingData?.tickers?.[symbol]
       const liveData = livePrices.get(symbol)
+      const modelStatus = modelsData?.models?.[symbol]
 
-      // Use live WebSocket price if available and recent (within 60s), otherwise fallback
+      // Price comes ONLY from the live feed: websocket if recent, else polygon REST. Never
+      // from the ML payload (it doesn't carry one). null => render a price-unavailable state.
       const useWebSocketPrice = liveData && (Date.now() - liveData.lastUpdate < 60000)
-      const price = useWebSocketPrice ? liveData.price : (polygonData?.price ?? mlData?.current_price ?? 0)
+      const price: number | null = useWebSocketPrice
+        ? liveData.price
+        : (isFiniteNum(polygonData?.price) ? polygonData!.price : null)
+
+      const action = mlData?.action ?? 'NO_TRADE'
+      const session = mlData?.session ?? null
+      const modelsLoaded = mlData?.models_loaded === true
+
+      // Active target chosen by the API (B only when 11AM price present); displayed
+      // probability is driven off that target. Real number or null — never 0.5.
+      const activeTarget = mlData?.active_target ?? null
+      const probabilityA = isFiniteNum(mlData?.probability_a) ? mlData!.probability_a : null
+      const probabilityB = isFiniteNum(mlData?.probability_b) ? mlData!.probability_b : null
+      const apiProbability = isFiniteNum(mlData?.probability) ? mlData!.probability : null
+      const activeProbability =
+        apiProbability ?? (activeTarget === 'B' ? probabilityB : probabilityA)
+
+      // Verified extreme-bucket accuracy for the active session. null unless /api/v2/models
+      // returned verified:true AND the model is loaded AND the session's number exists.
+      const v6Accuracy = modelStatus?.v6_loaded ? modelStatus.v6_accuracy : undefined
+      const accVerified = v6Accuracy?.verified === true
+      const accValue = accVerified
+        ? (session === 'late' ? v6Accuracy?.late : v6Accuracy?.early)
+        : null
+      const accuracy = isFiniteNum(accValue) ? accValue : null
+      const accuracyEvalWindow = accVerified ? (v6Accuracy?.eval_window ?? null) : null
 
       return {
         symbol,
-        price,
+        price,                                   // number | null
         priceFlash: liveData?.flash ?? null,
         lastUpdate: liveData?.lastUpdate ?? null,
-        change: polygonData?.change ?? 0,
-        changePercent: polygonData?.changePercent ?? mlData?.today_change_pct ?? 0,
-        action: mlData?.action ?? 'NO_TRADE',
-        probability: mlData?.probability_a ?? 0.5,
-        probabilityB: mlData?.probability_b ?? 0.5,
-        bucket: mlData?.bucket ?? 'neutral',
-        positionSize: mlData?.position_pct ?? 0,
-        stopLoss: mlData?.stop_loss,
-        takeProfit: mlData?.take_profit,
+        // Change% comes only from the polygon feed; null => render a dash, never green 0.00%.
+        changePercent: isFiniteNum(polygonData?.changePercent) ? polygonData!.changePercent : null,
+        action,
+        modelsLoaded,
+        probabilityA,                            // number | null
+        probabilityB,                            // number | null
+        activeTarget,                            // 'A' | 'B' | null
+        activeProbability,                       // number | null
+        bucket: mlData?.bucket ?? null,
         reason: mlData?.reason ?? '',
-        session: mlData?.session ?? 'early',
-        todayOpen: mlData?.today_open ?? null,
-        price11am: mlData?.price_11am ?? null,
-        modelAccuracy: mlData?.session === 'late'
-          ? mlData?.model_accuracy?.late_a
-          : mlData?.model_accuracy?.early,
-        isBest: symbol === tradingData?.best_ticker,
+        session,                                 // 'early' | 'late' | null
+        todayOpen: isFiniteNum(mlData?.today_open) ? mlData!.today_open : null,
+        price11am: isFiniteNum(mlData?.price_11am) ? mlData!.price_11am : null,
+        accuracy,                                // number | null (verified only)
+        accuracyEvalWindow,                      // string | null
       }
-    }).filter(t => t.price > 0)
-  }, [polygonTickers, tradingData, livePrices])
+    })
+  }, [polygonTickers, tradingData, livePrices, modelsData])
 
-  const getActionStyle = (action: string, isBest: boolean) => {
-    const base = isBest ? 'ring-2 ring-cyan-400' : ''
+  const getActionStyle = (action: string) => {
     switch (action) {
-      case 'LONG': return `bg-green-900/40 border-green-500/50 ${base}`
-      case 'SHORT': return `bg-red-900/40 border-red-500/50 ${base}`
-      default: return `bg-gray-900/40 border-gray-700 ${base}`
+      case 'LONG': return 'bg-green-900/40 border-green-500/50'
+      case 'SHORT': return 'bg-red-900/40 border-red-500/50'
+      default: return 'bg-gray-900/40 border-gray-700'
     }
   }
 
@@ -358,13 +436,6 @@ export default function Dashboard() {
       case 'SHORT': return 'BUY PUT'
       default: return 'WAIT'
     }
-  }
-
-  const getProbabilityColor = (prob: number, action: string) => {
-    if (action === 'NO_TRADE') return 'text-gray-500'
-    if (prob >= 0.8) return 'text-green-400'
-    if (prob >= 0.6) return 'text-yellow-400'
-    return 'text-gray-400'
   }
 
   if (isLoading && tickers.length === 0) {
@@ -431,27 +502,19 @@ export default function Dashboard() {
         </div>
       </div>
 
-      {/* Summary */}
-      {tradingData?.summary?.recommendation && (
-        <div className="mb-6 p-4 bg-gray-900 border border-gray-800 rounded-lg">
-          <p className="text-gray-300">{tradingData.summary.recommendation}</p>
-        </div>
-      )}
-
       {/* Ticker Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
         {tickers.map(ticker => (
           <div
             key={ticker.symbol}
             onClick={() => router.push(`/ticker/${ticker.symbol}`)}
-            className={`cursor-pointer border rounded-xl p-5 transition-all hover:scale-[1.02] ${getActionStyle(ticker.action, ticker.isBest)}`}
+            className={`cursor-pointer border rounded-xl p-5 transition-all hover:scale-[1.02] ${getActionStyle(ticker.action)}`}
           >
             {/* Header */}
             <div className="flex justify-between items-start mb-4">
               <div>
                 <div className="flex items-center gap-2">
                   <h2 className="text-2xl font-bold text-white">{ticker.symbol}</h2>
-                  {ticker.isBest && <span className="text-cyan-400 text-xs">BEST</span>}
                 </div>
                 <div
                   className={`text-3xl font-light mt-1 transition-all duration-200 ${
@@ -463,11 +526,17 @@ export default function Dashboard() {
                     textShadow: ticker.priceFlash ? '0 0 8px currentColor' : 'none'
                   }}
                 >
-                  ${ticker.price.toFixed(2)}
+                  {/* Price comes only from the live feed; show a dash when unavailable, never $0.00 */}
+                  {ticker.price != null ? `$${ticker.price.toFixed(2)}` : '—'}
                 </div>
-                <div className={`text-sm ${ticker.changePercent >= 0 ? 'text-green-400' : 'text-red-400'}`}>
-                  {ticker.changePercent >= 0 ? '▲' : '▼'} {Math.abs(ticker.changePercent).toFixed(2)}%
-                </div>
+                {/* Change% only from the polygon feed; dash when unavailable, never green 0.00% */}
+                {ticker.changePercent != null ? (
+                  <div className={`text-sm ${ticker.changePercent >= 0 ? 'text-green-400' : 'text-red-400'}`}>
+                    {ticker.changePercent >= 0 ? '▲' : '▼'} {Math.abs(ticker.changePercent).toFixed(2)}%
+                  </div>
+                ) : (
+                  <div className="text-sm text-gray-600">—</div>
+                )}
                 {/* Faint timestamp showing last update */}
                 {ticker.lastUpdate && (
                   <div className="text-[10px] text-gray-600 mt-0.5 font-mono">
@@ -485,166 +554,124 @@ export default function Dashboard() {
               </div>
             </div>
 
-            {/* Target B Dominance - Primary Signal for Late Session */}
-            {ticker.session === 'late' ? (
-              <div className="mb-4 space-y-2">
-                {/* Target B Dominance Box - Primary */}
-                {(() => {
-                  const isBullish = ticker.probabilityB >= 0.5
-                  const confidence = Math.round(Math.max(ticker.probabilityB, 1 - ticker.probabilityB) * 100)
-                  const direction: 'BULLISH' | 'BEARISH' = isBullish ? 'BULLISH' : 'BEARISH'
-                  const actionLabel = isBullish ? 'BUY CALL' : 'BUY PUT'
-                  const bgColor = isBullish ? 'bg-green-900/40 border-green-500/50' : 'bg-red-900/40 border-red-500/50'
-                  const textColor = isBullish ? 'text-green-400' : 'text-red-400'
+            {/* Signal box — gated. A confident BUY/PUT renders ONLY when the model is loaded,
+                the action is a real trade, and the active probability is a finite number.
+                Otherwise an explicit NO-TRADE / model-unavailable state (ModelCarousel idiom). */}
+            {(() => {
+              const signalReady =
+                ticker.modelsLoaded &&
+                ticker.action !== 'NO_TRADE' &&
+                isFiniteNum(ticker.activeProbability)
 
-                  // Lock signal and check for flip
-                  lockSignal(ticker.symbol, direction, confidence)
-                  const flipped = hasSignalFlipped(ticker.symbol, direction)
+              if (!signalReady) {
+                // Model down vs genuine NO_TRADE are visually distinct.
+                const modelDown = !ticker.modelsLoaded
+                return (
+                  <div className="mb-4 rounded-lg p-3 border border-gray-700 bg-gray-900/40 text-center">
+                    <div className="text-gray-400 font-medium">
+                      {modelDown ? 'Model unavailable' : 'NO TRADE'}
+                    </div>
+                    <div className="text-gray-600 text-xs mt-1">
+                      {modelDown
+                        ? 'No prediction — V6 model not loaded on the ML server'
+                        : 'Neutral zone (25–75%) — wait for a clearer signal'}
+                    </div>
+                  </div>
+                )
+              }
 
-                  return (
-                    <div className={`rounded-lg p-3 border ${bgColor}`}>
-                      {/* Flip Warning */}
-                      {flipped && (
-                        <div className="mb-2 p-2 bg-yellow-500/20 border border-yellow-500/50 rounded text-xs">
-                          <div className="text-yellow-400 font-bold">Signal Updated</div>
-                          <div className="text-yellow-300">
-                            Model recalculated with new price data
-                          </div>
-                        </div>
+              // Drive direction/confidence off the active-target probability (B when 11AM
+              // price present, else A) — chosen by the API, not recomputed here.
+              const prob = ticker.activeProbability as number
+              const isBullish = prob >= 0.5
+              const confidence = Math.round(Math.max(prob, 1 - prob) * 100)
+              const direction: 'BULLISH' | 'BEARISH' = isBullish ? 'BULLISH' : 'BEARISH'
+              const actionLabel = isBullish ? 'BUY CALL' : 'BUY PUT'
+              const bgColor = isBullish ? 'bg-green-900/40 border-green-500/50' : 'bg-red-900/40 border-red-500/50'
+              const textColor = isBullish ? 'text-green-400' : 'text-red-400'
+              const isLateB = ticker.activeTarget === 'B' && ticker.price11am != null
+
+              // Lock signal and check for flip (late-session active-target signals only)
+              if (ticker.session === 'late') {
+                lockSignal(ticker.symbol, direction, confidence)
+              }
+              const flipped = ticker.session === 'late' ? hasSignalFlipped(ticker.symbol, direction) : null
+
+              return (
+                <div className="mb-4 space-y-2">
+                  {ticker.session === 'early' && (
+                    <div className="p-2 bg-yellow-500/10 border border-yellow-500/30 rounded text-xs text-center">
+                      <span className="text-yellow-400">Early Session - Signal Accuracy Lower</span>
+                      <div className="text-yellow-300/70">Wait for 11 AM for higher confidence signals</div>
+                    </div>
+                  )}
+                  <div className={`rounded-lg p-3 border ${bgColor}`}>
+                    {flipped && (
+                      <div className="mb-2 p-2 bg-yellow-500/20 border border-yellow-500/50 rounded text-xs">
+                        <div className="text-yellow-400 font-bold">Signal Updated</div>
+                        <div className="text-yellow-300">Model recalculated with new price data</div>
+                      </div>
+                    )}
+                    <div className={`text-center py-2 mb-2 rounded ${isBullish ? 'bg-green-500/20' : 'bg-red-500/20'}`}>
+                      <span className={`text-lg font-bold ${textColor}`}>{actionLabel}</span>
+                    </div>
+                    <div className="text-center text-gray-300 text-sm mb-2">
+                      {isLateB ? (
+                        <>
+                          Close will be <span className={textColor}>{isBullish ? 'above' : 'below'}</span> ${ticker.price11am!.toFixed(2)}
+                          <div className="text-gray-500 text-xs">(11 AM price)</div>
+                        </>
+                      ) : ticker.todayOpen != null ? (
+                        <>
+                          Close will be <span className={textColor}>{isBullish ? 'above' : 'below'}</span> ${ticker.todayOpen.toFixed(2)}
+                          <div className="text-gray-500 text-xs">(open price)</div>
+                        </>
+                      ) : (
+                        <>Price expected to {isBullish ? 'rise' : 'fall'}</>
                       )}
-                      {/* Clear action at top */}
-                      <div className={`text-center py-2 mb-2 rounded ${isBullish ? 'bg-green-500/20' : 'bg-red-500/20'}`}>
-                        <span className={`text-lg font-bold ${textColor}`}>
-                          {actionLabel}
-                        </span>
-                      </div>
-                      {/* What the model is predicting */}
-                      <div className="text-center text-gray-300 text-sm mb-2">
-                        {ticker.price11am ? (
-                          <>
-                            Close will be <span className={textColor}>{isBullish ? 'above' : 'below'}</span> ${ticker.price11am.toFixed(2)}
-                            <div className="text-gray-500 text-xs">(11 AM price)</div>
-                          </>
-                        ) : (
-                          <>Price expected to {isBullish ? 'rise' : 'fall'}</>
-                        )}
-                      </div>
-                      <div className="flex items-center justify-center gap-2">
-                        <span className={`text-2xl font-bold ${textColor}`}>
-                          {confidence}%
-                        </span>
-                        <span className="text-gray-500 text-xs">probability</span>
-                      </div>
                     </div>
-                  )
-                })()}
-
-                {/* Target A Box - Secondary reference */}
-                {(() => {
-                  const isBullish = ticker.probability >= 0.5
-                  const confidence = Math.round(Math.max(ticker.probability, 1 - ticker.probability) * 100)
-                  const actionLabel = isBullish ? 'CALL' : 'PUT'
-                  const bgColor = isBullish ? 'bg-green-900/20 border-green-500/30' : 'bg-red-900/20 border-red-500/30'
-                  const textColor = isBullish ? 'text-green-400/80' : 'text-red-400/80'
-
-                  return (
-                    <div className={`rounded-lg p-2 border ${bgColor}`}>
-                      <div className="flex justify-between items-center">
-                        <div className="text-gray-500 text-xs">
-                          vs Open ${ticker.todayOpen?.toFixed(2) ?? '—'}
-                        </div>
-                        <div className={`text-sm font-bold ${textColor}`}>
-                          {actionLabel} {confidence}%
-                        </div>
-                      </div>
-                    </div>
-                  )
-                })()}
-              </div>
-            ) : (
-              /* Early Session - Show Target A with warning */
-              <div className="mb-4">
-                {/* Early session warning banner */}
-                <div className="mb-2 p-2 bg-yellow-500/10 border border-yellow-500/30 rounded text-xs text-center">
-                  <span className="text-yellow-400">Early Session - Signal Accuracy Lower</span>
-                  <div className="text-yellow-300/70">Wait for 11 AM for higher confidence signals</div>
-                </div>
-                {/* Target A Box */}
-                {(() => {
-                  const isBullish = ticker.probability >= 0.5
-                  const confidence = Math.round(Math.max(ticker.probability, 1 - ticker.probability) * 100)
-                  const actionLabel = isBullish ? 'BUY CALL' : 'BUY PUT'
-                  const bgColor = isBullish ? 'bg-green-900/40 border-green-500/50' : 'bg-red-900/40 border-red-500/50'
-                  const textColor = isBullish ? 'text-green-400' : 'text-red-400'
-
-                  return (
-                    <div className={`rounded-lg p-3 border ${bgColor}`}>
-                      {/* Clear action at top */}
-                      <div className={`text-center py-2 mb-2 rounded ${isBullish ? 'bg-green-500/20' : 'bg-red-500/20'}`}>
-                        <span className={`text-lg font-bold ${textColor}`}>
-                          {actionLabel}
-                        </span>
-                      </div>
-                      {/* What the model is predicting */}
-                      <div className="text-center text-gray-300 text-sm mb-2">
-                        {ticker.todayOpen ? (
-                          <>
-                            Close will be <span className={textColor}>{isBullish ? 'above' : 'below'}</span> ${ticker.todayOpen.toFixed(2)}
-                            <div className="text-gray-500 text-xs">(open price)</div>
-                          </>
-                        ) : (
-                          <>Price expected to {isBullish ? 'rise' : 'fall'}</>
-                        )}
-                      </div>
-                      <div className="flex items-center justify-center gap-2">
-                        <span className={`text-2xl font-bold ${textColor}`}>
-                          {confidence}%
-                        </span>
-                        <span className="text-gray-500 text-xs">probability</span>
-                      </div>
-                    </div>
-                  )
-                })()}
-                {/* Target B Countdown */}
-                <div className="mt-2 p-2 bg-gray-800/50 rounded border border-gray-700">
-                  <TargetBCountdown />
-                </div>
-              </div>
-            )}
-
-            {/* Action Details */}
-            {ticker.action !== 'NO_TRADE' && (
-              <div className="space-y-3 pt-3 border-t border-gray-800">
-                {/* Position Size */}
-                <div className="flex justify-between">
-                  <span className="text-gray-500">Position</span>
-                  <span className="text-white font-medium">{ticker.positionSize}%</span>
-                </div>
-
-                {/* Stop & Target */}
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <div className="text-gray-500 text-xs">STOP</div>
-                    <div className="text-red-400 font-mono">
-                      ${ticker.stopLoss?.toFixed(2) ?? '—'}
+                    <div className="flex items-center justify-center gap-2">
+                      <span className={`text-2xl font-bold ${textColor}`}>{confidence}%</span>
+                      <span className="text-gray-500 text-xs">probability</span>
                     </div>
                   </div>
-                  <div>
-                    <div className="text-gray-500 text-xs">TARGET</div>
-                    <div className="text-green-400 font-mono">
-                      ${ticker.takeProfit?.toFixed(2) ?? '—'}
+                  {ticker.session === 'early' && (
+                    <div className="p-2 bg-gray-800/50 rounded border border-gray-700">
+                      <TargetBCountdown />
                     </div>
-                  </div>
+                  )}
                 </div>
+              )
+            })()}
 
-                {/* Reason */}
-                {ticker.reason && (
-                  <div className="text-gray-400 text-sm">
-                    {ticker.reason}
-                  </div>
+            {/* Verified accuracy + reason. Accuracy is the gate-verified extreme-bucket number
+                for the active session from /api/v2/models, or "accuracy unavailable" — never a literal. */}
+            <div className="space-y-2 pt-3 border-t border-gray-800">
+              <div className="flex justify-between items-center">
+                <span className="text-gray-500 text-xs">
+                  Verified accuracy
+                  {ticker.session && (
+                    <span className="text-gray-600"> ({ticker.session})</span>
+                  )}
+                </span>
+                {ticker.accuracy != null ? (
+                  <span className="text-cyan-400 font-bold text-sm">
+                    {Math.round(ticker.accuracy * 100)}%
+                    <span className="ml-1 text-[10px] text-emerald-500 font-normal">verified</span>
+                  </span>
+                ) : (
+                  <span className="text-gray-500 text-xs">accuracy unavailable</span>
                 )}
               </div>
-            )}
+              {ticker.accuracy != null && ticker.accuracyEvalWindow && (
+                <div className="text-[10px] text-gray-600 text-right font-mono">
+                  eval {ticker.accuracyEvalWindow}
+                </div>
+              )}
+              {ticker.reason && (
+                <div className="text-gray-400 text-sm">{ticker.reason}</div>
+              )}
+            </div>
 
           </div>
         ))}

@@ -2,23 +2,39 @@
 
 import { useState, useEffect } from 'react'
 
+// [backend 2026-06-13] Removed every fabrication (probabilities defaulted to a coin-flip, price to
+//   zero, and a hardcoded win-rate table labeled "Win Rate" whose numbers were not the verified
+//   ones) — council fix D2.
+// Reason: a missing model rendered an identical confident card; the displayed accuracy was
+//   invented, not the gate-verified extreme-bucket number now sourced from /api/v2/models.
+// Revisit: stable unless the trading-directions / models proxy shapes change.
 interface IntradayData {
   action: string
-  probability_a: number
-  probability_b: number
-  session: string
-  confidence: number
-  current_price: number
-  price_11am?: number
-  reason?: string
+  target_a_prob: number | null  // Close > Open
+  target_b_prob: number | null  // Close > 11 AM
+  session: 'early' | 'late' | null
+  models_loaded: boolean
+  price_11am: number | null
+  reason: string | null
+}
+
+// Gate-verified extreme-bucket accuracy from /api/v2/models (null when proxy down / unverified).
+interface AccuracyData {
+  early: number | null
+  late: number | null
+  verified: boolean
+  eval_window?: string | null
 }
 
 interface IntradayRecommendationProps {
   symbol: string
 }
 
+const isFiniteNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+
 export function IntradayRecommendation({ symbol }: IntradayRecommendationProps) {
   const [data, setData] = useState<IntradayData | null>(null)
+  const [accuracy, setAccuracy] = useState<AccuracyData | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
@@ -45,15 +61,15 @@ export function IntradayRecommendation({ symbol }: IntradayRecommendationProps) 
         const tickerData = result.tickers?.[symbol]
 
         if (tickerData) {
+          // Coalesce to null, NEVER 0.5 / 0 — a missing model must not look like a real 50%.
           setData({
             action: tickerData.action || 'NO_TRADE',
-            probability_a: tickerData.probability_a || 0.5,
-            probability_b: tickerData.probability_b || 0.5,
-            session: tickerData.session || 'early',
-            confidence: tickerData.confidence || 0,
-            current_price: tickerData.current_price || 0,
-            price_11am: tickerData.price_11am,
-            reason: tickerData.reason
+            target_a_prob: isFiniteNum(tickerData.probability_a) ? tickerData.probability_a : null,
+            target_b_prob: isFiniteNum(tickerData.probability_b) ? tickerData.probability_b : null,
+            session: tickerData.session ?? null,
+            models_loaded: tickerData.models_loaded === true,
+            price_11am: isFiniteNum(tickerData.price_11am) ? tickerData.price_11am : null,
+            reason: tickerData.reason ?? null
           })
           setError(null)
         } else {
@@ -68,6 +84,37 @@ export function IntradayRecommendation({ symbol }: IntradayRecommendationProps) 
 
     fetchData()
     const interval = setInterval(fetchData, 60000)
+    return () => clearInterval(interval)
+  }, [symbol])
+
+  // Fetch gate-verified accuracy; null on any failure -> "accuracy unavailable", never a literal.
+  useEffect(() => {
+    const fetchAccuracy = async () => {
+      try {
+        const response = await fetch('/api/v2/models')
+        if (!response.ok) {
+          setAccuracy(null)
+          return
+        }
+        const result = await response.json()
+        const v6 = result.models?.[symbol]?.v6_accuracy
+        if (v6 && v6.verified === true) {
+          setAccuracy({
+            early: isFiniteNum(v6.early) ? v6.early : null,
+            late: isFiniteNum(v6.late) ? v6.late : null,
+            verified: true,
+            eval_window: v6.eval_window ?? null
+          })
+        } else {
+          setAccuracy(null)
+        }
+      } catch {
+        setAccuracy(null)
+      }
+    }
+
+    fetchAccuracy()
+    const interval = setInterval(fetchAccuracy, 60000)
     return () => clearInterval(interval)
   }, [symbol])
 
@@ -104,19 +151,31 @@ export function IntradayRecommendation({ symbol }: IntradayRecommendationProps) 
     )
   }
 
-  if (error || !data) {
+  // Derive the active probability from the real keys (late -> Target B, else Target A).
+  // null when the model is down or the number is absent — handled by the unavailable branch.
+  const activeProb: number | null = data
+    ? (data.session === 'late' ? data.target_b_prob : data.target_a_prob)
+    : null
+
+  // Unavailable when fetch errored, no ticker data, the model isn't loaded, or the active
+  // probability is not a finite number — a missing model must never paint a confident 50%.
+  if (error || !data || !data.models_loaded || !isFiniteNum(activeProb)) {
+    const modelDown = !data || !data.models_loaded
     return (
       <div className="rounded-xl border border-gray-700 bg-gray-900/50 p-4">
         <div className="flex items-center gap-2 text-gray-400">
           <span className="text-yellow-500">⚠</span>
-          <span className="text-sm">Data unavailable</span>
+          <span className="text-sm">{modelDown ? 'Model unavailable' : 'Data unavailable'}</span>
+        </div>
+        <div className="text-xs text-gray-600 mt-1">
+          {modelDown
+            ? 'No prediction — V6 intraday model not loaded on the ML server'
+            : 'No finite probability for this session'}
         </div>
       </div>
     )
   }
 
-  // Determine recommendation based on V6 model output
-  const activeProb = data.session === 'late' ? data.probability_b : data.probability_a
   const targetLabel = data.session === 'late' ? 'Close > 11AM' : 'Close > Open'
 
   let recommendation: {
@@ -169,15 +228,11 @@ export function IntradayRecommendation({ symbol }: IntradayRecommendationProps) 
     }
   }
 
-  // Historical win rates by session
-  const winRates: Record<string, Record<string, number>> = {
-    SPY: { early: 0.726, late_a: 0.899, late_b: 0.817 },
-    QQQ: { early: 0.754, late_a: 0.921, late_b: 0.802 },
-    IWM: { early: 0.750, late_a: 0.911, late_b: 0.810 }
-  }
-
-  const tickerWinRates = winRates[symbol] || winRates.SPY
-  const currentWinRate = data.session === 'late' ? tickerWinRates.late_b : tickerWinRates.early
+  // Gate-verified extreme-bucket accuracy for the active session from /api/v2/models.
+  // null => "accuracy unavailable" — NEVER a hardcoded literal.
+  const verifiedAccuracy: number | null = accuracy
+    ? (data.session === 'late' ? accuracy.late : accuracy.early)
+    : null
 
   return (
     <div className={`rounded-xl border p-4 transition-all ${recommendation.bgColor} ${recommendation.borderColor}`}>
@@ -199,7 +254,7 @@ export function IntradayRecommendation({ symbol }: IntradayRecommendationProps) 
             </span>
           )}
         </div>
-        <span className="text-gray-400 text-sm">${data.current_price.toFixed(2)}</span>
+        {/* Price not carried by trading-directions — the dashboard owns the live price feed. */}
       </div>
 
       {/* Probability Display */}
@@ -211,8 +266,20 @@ export function IntradayRecommendation({ symbol }: IntradayRecommendationProps) 
           <div className="text-gray-500 text-xs">{targetLabel}</div>
         </div>
         <div className="text-right">
-          <div className="text-gray-400 text-sm">Win Rate</div>
-          <div className="text-cyan-400 font-bold">{Math.round(currentWinRate * 100)}%</div>
+          <div className="text-gray-400 text-sm">Verified Accuracy</div>
+          {isFiniteNum(verifiedAccuracy) ? (
+            <>
+              <div className="text-cyan-400 font-bold">
+                {Math.round(verifiedAccuracy * 100)}%
+                <span className="ml-1 text-[10px] text-emerald-500 font-normal">verified</span>
+              </div>
+              {accuracy?.eval_window && (
+                <div className="text-[10px] text-gray-600 font-mono">eval {accuracy.eval_window}</div>
+              )}
+            </>
+          ) : (
+            <div className="text-gray-500 text-xs">accuracy unavailable</div>
+          )}
         </div>
       </div>
 
@@ -240,26 +307,34 @@ export function IntradayRecommendation({ symbol }: IntradayRecommendationProps) 
         )}
       </div>
 
-      {/* Both Probabilities */}
+      {/* Both Probabilities — real number or a dash; null is never coerced to a percentage. */}
       <div className="grid grid-cols-2 gap-2 mt-3 pt-3 border-t border-gray-700">
         <div className="text-center">
           <div className="text-gray-500 text-xs">Target A</div>
-          <div className={`font-bold ${
-            data.probability_a >= 0.75 ? 'text-green-400' :
-            data.probability_a <= 0.25 ? 'text-red-400' : 'text-yellow-400'
-          }`}>
-            {Math.round(data.probability_a * 100)}%
-          </div>
+          {isFiniteNum(data.target_a_prob) ? (
+            <div className={`font-bold ${
+              data.target_a_prob >= 0.75 ? 'text-green-400' :
+              data.target_a_prob <= 0.25 ? 'text-red-400' : 'text-yellow-400'
+            }`}>
+              {Math.round(data.target_a_prob * 100)}%
+            </div>
+          ) : (
+            <div className="font-bold text-gray-600">—</div>
+          )}
           <div className="text-gray-600 text-xs">Close {'>'} Open</div>
         </div>
         <div className="text-center">
           <div className="text-gray-500 text-xs">Target B</div>
-          <div className={`font-bold ${
-            data.probability_b >= 0.75 ? 'text-green-400' :
-            data.probability_b <= 0.25 ? 'text-red-400' : 'text-yellow-400'
-          }`}>
-            {Math.round(data.probability_b * 100)}%
-          </div>
+          {isFiniteNum(data.target_b_prob) ? (
+            <div className={`font-bold ${
+              data.target_b_prob >= 0.75 ? 'text-green-400' :
+              data.target_b_prob <= 0.25 ? 'text-red-400' : 'text-yellow-400'
+            }`}>
+              {Math.round(data.target_b_prob * 100)}%
+            </div>
+          ) : (
+            <div className="font-bold text-gray-600">—</div>
+          )}
           <div className="text-gray-600 text-xs">Close {'>'} 11AM</div>
         </div>
       </div>

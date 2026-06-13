@@ -2,16 +2,22 @@
 
 import { useState } from 'react'
 
+// [backend 2026-06-13] Type per-horizon nulls and carry verified/models_loaded.
+// Reason: analysis.py emits None for absent 1d/3d horizons, and the northstar proxy
+//   now stamps verified:false (all swing models are rejected by the promotion gate —
+//   see ml/v6_models/MANIFEST.json "rejected" block). The component must render the
+//   unverified state instead of a confident, verified-looking BUY_NOW / ~95% call.
+// Revisit: drop the verified plumbing once a swing model is promoted top-level.
 // Types for swing data from ML API
 export interface SwingV6Data {
-  prob_1d_up: number
-  prob_3d_up: number
-  prob_5d_up: number
-  prob_10d_up: number
-  signal_1d: string
-  signal_3d: string
-  signal_5d: string
-  signal_10d: string
+  prob_1d_up: number | null
+  prob_3d_up: number | null
+  prob_5d_up: number | null
+  prob_10d_up: number | null
+  signal_1d: string | null
+  signal_3d: string | null
+  signal_5d: string | null
+  signal_10d: string | null
 }
 
 export interface SwingLevels {
@@ -55,6 +61,11 @@ export interface SwingData {
   phase4: SwingPhase4
   intraday_bias?: string
   intraday_execution_mode?: string
+  // Stamped by the northstar proxy: verified is false for all swing models
+  // (rejected by the promotion gate); models_loaded is true only when the
+  // always-present-when-loaded 5d/10d probabilities are real numbers.
+  verified?: boolean
+  models_loaded?: boolean
 }
 
 interface SwingRecommendationProps {
@@ -79,14 +90,21 @@ function generateRecommendation(data: SwingData): {
   const { v6_swing, phase1, phase4 } = data
   const levels = phase1.levels
 
+  // Null-safe probability comparisons: a null horizon is neither bullish nor
+  // bearish — never treat a missing model as a real 0%/100% reading.
+  const gt = (v: number | null, t: number) => v != null && v > t
+  const lt = (v: number | null, t: number) => v != null && v < t
+  // Null-safe percent string: a missing horizon renders "n/a", never 0%.
+  const pct = (v: number | null) => (v != null ? `${Math.round(v * 100)}%` : 'n/a')
+
   // Calculate aggregate probabilities
   // SPEC: Swing model neutral zone is 20-80% per V6_SWING_MODEL.md (87%+ accuracy at extremes)
-  const shortTermBullish = v6_swing.prob_1d_up > 0.8
-  const shortTermBearish = v6_swing.prob_1d_up < 0.2
-  const mediumTermBullish = v6_swing.prob_3d_up > 0.8
-  const mediumTermBearish = v6_swing.prob_3d_up < 0.2
-  const swingBullish = v6_swing.prob_5d_up > 0.8 || v6_swing.prob_10d_up > 0.8
-  const swingBearish = v6_swing.prob_5d_up < 0.2 || v6_swing.prob_10d_up < 0.2
+  const shortTermBullish = gt(v6_swing.prob_1d_up, 0.8)
+  const shortTermBearish = lt(v6_swing.prob_1d_up, 0.2)
+  const mediumTermBullish = gt(v6_swing.prob_3d_up, 0.8)
+  const mediumTermBearish = lt(v6_swing.prob_3d_up, 0.2)
+  const swingBullish = gt(v6_swing.prob_5d_up, 0.8) || gt(v6_swing.prob_10d_up, 0.8)
+  const swingBearish = lt(v6_swing.prob_5d_up, 0.2) || lt(v6_swing.prob_10d_up, 0.2)
 
   const intradayBearish = data.intraday_bias === 'NEUTRAL' || data.intraday_execution_mode === 'NO_TRADE'
   const swingAllowed = phase4.allowed
@@ -94,8 +112,8 @@ function generateRecommendation(data: SwingData): {
 
   // Confidence based on alignment - use 80/20 thresholds per SPEC
   let confidence = 50
-  if (v6_swing.prob_3d_up > 0.8) confidence += 15
-  if (v6_swing.prob_10d_up > 0.8) confidence += 10
+  if (gt(v6_swing.prob_3d_up, 0.8)) confidence += 15
+  if (gt(v6_swing.prob_10d_up, 0.8)) confidence += 10
   if (phase1.confidence === 'HIGH') confidence += 10
   if (phase1.trend_alignment?.aligned) confidence += 10
   if (intradayBearish) confidence -= 10
@@ -121,9 +139,9 @@ function generateRecommendation(data: SwingData): {
       action: 'WAIT_FOR_PULLBACK',
       headline: 'Wait for Better Entry',
       reasoning: [
-        `1-Day model is BEARISH (${Math.round(v6_swing.prob_1d_up * 100)}% up) - short-term weakness expected`,
-        `3-Day model is ${v6_swing.signal_3d} (${Math.round(v6_swing.prob_3d_up * 100)}% up probability)`,
-        `10-Day model is ${v6_swing.signal_10d} (${Math.round(v6_swing.prob_10d_up * 100)}% up probability)`,
+        `1-Day model is BEARISH (${pct(v6_swing.prob_1d_up)} up) - short-term weakness expected`,
+        `3-Day model is ${v6_swing.signal_3d ?? 'n/a'} (${pct(v6_swing.prob_3d_up)} up probability)`,
+        `10-Day model is ${v6_swing.signal_10d ?? 'n/a'} (${pct(v6_swing.prob_10d_up)} up probability)`,
         swingBias === 'LONG' ? 'Swing bias remains bullish - look for entry on dip' : 'Mixed signals - patience recommended'
       ],
       entryStrategy: `Look for pullback to ${pullbackZone} (near SMA 20 at $${sma20.toFixed(2)})`,
@@ -145,9 +163,9 @@ function generateRecommendation(data: SwingData): {
       headline: 'Strong Buy Signal',
       reasoning: [
         `All timeframes aligned BULLISH`,
-        `1-Day: ${Math.round(v6_swing.prob_1d_up * 100)}% up probability`,
-        `3-Day: ${Math.round(v6_swing.prob_3d_up * 100)}% up probability`,
-        `10-Day: ${Math.round(v6_swing.prob_10d_up * 100)}% up probability`,
+        `1-Day: ${pct(v6_swing.prob_1d_up)} up probability`,
+        `3-Day: ${pct(v6_swing.prob_3d_up)} up probability`,
+        `10-Day: ${pct(v6_swing.prob_10d_up)} up probability`,
         phase1.trend_alignment?.aligned ? 'Daily & Weekly trends aligned' : ''
       ].filter(Boolean),
       entryStrategy: `Enter at market or near $${currentPrice.toFixed(2)}`,
@@ -169,7 +187,7 @@ function generateRecommendation(data: SwingData): {
       headline: 'Hold Current Position',
       reasoning: [
         'Swing models remain bullish',
-        `10-Day probability: ${Math.round(v6_swing.prob_10d_up * 100)}%`,
+        `10-Day probability: ${pct(v6_swing.prob_10d_up)}`,
         'Wait for clearer entry if not in position'
       ],
       entryStrategy: 'Already positioned or wait for next setup',
@@ -188,8 +206,8 @@ function generateRecommendation(data: SwingData): {
       headline: 'Stay on Sidelines',
       reasoning: [
         'Multiple timeframes showing bearish signals (<20%)',
-        `1-Day: ${v6_swing.signal_1d} (${Math.round(v6_swing.prob_1d_up * 100)}%)`,
-        `3-Day: ${v6_swing.signal_3d} (${Math.round(v6_swing.prob_3d_up * 100)}%)`,
+        `1-Day: ${v6_swing.signal_1d ?? 'n/a'} (${pct(v6_swing.prob_1d_up)})`,
+        `3-Day: ${v6_swing.signal_3d ?? 'n/a'} (${pct(v6_swing.prob_3d_up)})`,
         'Wait for reversal signals before entering'
       ],
       entryStrategy: 'No entry - wait for conditions to improve',
@@ -209,7 +227,7 @@ function generateRecommendation(data: SwingData): {
       reasoning: [
         'Price near recent highs',
         'Short-term momentum weakening',
-        `1-Day turning bearish: ${Math.round(v6_swing.prob_1d_up * 100)}%`,
+        `1-Day turning bearish: ${pct(v6_swing.prob_1d_up)}`,
         'Lock in gains before potential pullback'
       ],
       entryStrategy: 'Scale out of existing position',
@@ -243,8 +261,14 @@ function generateRecommendation(data: SwingData): {
 export function SwingRecommendation({ symbol, swingData, intradayBias, intradayExecutionMode }: SwingRecommendationProps) {
   const [expanded, setExpanded] = useState(false)
 
-  // Guard: If swing data or v6_swing is missing, show placeholder
-  if (!swingData?.v6_swing || !swingData?.phase1?.levels) {
+  // Guard: If swing data or v6_swing is missing, OR the model isn't actually
+  // loaded (models_loaded === false from the proxy), show the unavailable state.
+  // Mirrors the ModelCarousel idiom — no fabricated numbers when nothing loaded.
+  if (
+    !swingData?.v6_swing ||
+    !swingData?.phase1?.levels ||
+    swingData.models_loaded === false
+  ) {
     return (
       <div className="rounded-xl border border-gray-700 bg-gray-900/50 p-4">
         <div className="flex items-center gap-2 text-gray-400">
@@ -258,6 +282,13 @@ export function SwingRecommendation({ symbol, swingData, intradayBias, intradayE
     )
   }
 
+  // [backend 2026-06-13] Swing is unverified unless the proxy proves otherwise.
+  // Reason: every swing model is under "rejected" in ml/v6_models/MANIFEST.json,
+  //   so the proxy stamps verified:false. Treat missing/false as unverified and
+  //   suppress the confident BUY_NOW action + green confidence bar.
+  // Revisit: remove once a swing model is promoted top-level.
+  const isUnverified = swingData.verified !== true
+
   // Add intraday context to swing data
   const enrichedData: SwingData = {
     ...swingData,
@@ -268,8 +299,14 @@ export function SwingRecommendation({ symbol, swingData, intradayBias, intradayE
   const rec = generateRecommendation(enrichedData)
   const v6 = swingData.v6_swing
 
+  // When unverified, the model's directional call is not trustworthy: neutralize
+  // the action label and the confidence so nothing reads as a confident signal.
+  const displayAction = isUnverified ? 'NOT_ACTIONABLE' : rec.action
+  const displayConfidence = isUnverified ? null : rec.confidence
+
   const getActionColor = (action: string) => {
     switch (action) {
+      case 'NOT_ACTIONABLE': return 'bg-gray-600 text-gray-200'
       case 'BUY_NOW': return 'bg-green-500 text-white'
       case 'WAIT_FOR_PULLBACK': return 'bg-yellow-500 text-black'
       case 'HOLD': return 'bg-blue-500 text-white'
@@ -280,6 +317,9 @@ export function SwingRecommendation({ symbol, swingData, intradayBias, intradayE
   }
 
   const getActionBorder = (action: string) => {
+    // Unverified swing always uses the muted amber/gray frame, never a confident
+    // green/red one — keeps the whole panel from reading as a trustworthy signal.
+    if (isUnverified) return 'border-amber-500/40 bg-gray-900/40'
     switch (action) {
       case 'BUY_NOW': return 'border-green-500/50 bg-green-900/20'
       case 'WAIT_FOR_PULLBACK': return 'border-yellow-500/50 bg-yellow-900/20'
@@ -300,20 +340,40 @@ export function SwingRecommendation({ symbol, swingData, intradayBias, intradayE
   }
 
   return (
-    <div className={`rounded-xl border p-4 transition-all ${getActionBorder(rec.action)}`}>
+    <div className={`rounded-xl border p-4 transition-all ${getActionBorder(displayAction)}`}>
+      {/* Unverified banner: swing models were rejected by the promotion gate. */}
+      {isUnverified && (
+        <div className="mb-3 flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2">
+          <span className="text-amber-400">⚠</span>
+          <div className="text-xs">
+            <span className="font-bold text-amber-400">UNVERIFIED — rejected by promotion gate.</span>
+            <span className="text-amber-300/80">
+              {' '}Swing models did not pass the &gt;=80% extreme-bucket / population gate.
+              Probabilities are shown for transparency only — not an actionable signal.
+            </span>
+          </div>
+        </div>
+      )}
+
       {/* Header */}
       <div className="flex items-center justify-between mb-3">
         <div className="flex items-center gap-3">
-          <span className={`px-3 py-1.5 rounded-lg font-bold text-sm ${getActionColor(rec.action)}`}>
-            {rec.action.replace(/_/g, ' ')}
+          <span className={`px-3 py-1.5 rounded-lg font-bold text-sm ${getActionColor(displayAction)}`}>
+            {displayAction.replace(/_/g, ' ')}
           </span>
-          <span className="text-white font-semibold">{rec.headline}</span>
+          <span className="text-white font-semibold">
+            {isUnverified ? 'Not Actionable (unverified model)' : rec.headline}
+          </span>
         </div>
         <div className="flex items-center gap-2">
           <span className="text-gray-400 text-xs">Confidence:</span>
-          <span className={`font-bold ${rec.confidence >= 70 ? 'text-green-400' : rec.confidence >= 50 ? 'text-yellow-400' : 'text-red-400'}`}>
-            {rec.confidence}%
-          </span>
+          {displayConfidence == null ? (
+            <span className="font-bold text-gray-500">n/a</span>
+          ) : (
+            <span className={`font-bold ${displayConfidence >= 70 ? 'text-green-400' : displayConfidence >= 50 ? 'text-yellow-400' : 'text-red-400'}`}>
+              {displayConfidence}%
+            </span>
+          )}
         </div>
       </div>
 
@@ -324,25 +384,29 @@ export function SwingRecommendation({ symbol, swingData, intradayBias, intradayE
           { label: '3-Day', prob: v6.prob_3d_up, signal: v6.signal_3d },
           { label: '5-Day', prob: v6.prob_5d_up, signal: v6.signal_5d },
           { label: '10-Day', prob: v6.prob_10d_up, signal: v6.signal_10d },
-        ].map(({ label, prob, signal }) => (
-          <div key={label} className="bg-gray-800/50 rounded-lg p-2 text-center">
-            <div className="text-gray-500 text-xs mb-1">{label}</div>
-            <div className={`text-lg font-bold ${
-              signal === 'BULLISH' ? 'text-green-400' :
-              signal === 'BEARISH' ? 'text-red-400' :
-              'text-yellow-400'
-            }`}>
-              {Math.round(prob * 100)}%
+        ].map(({ label, prob, signal }) => {
+          // null prob/signal => "n/a" (never 0% / NEUTRAL). When unverified, mute
+          // the directional coloring to gray so the grid never reads as confident.
+          const hasProb = prob != null
+          const colorClass = isUnverified
+            ? 'text-gray-400'
+            : signal === 'BULLISH' ? 'text-green-400'
+            : signal === 'BEARISH' ? 'text-red-400'
+            : 'text-yellow-400'
+          return (
+            <div key={label} className="bg-gray-800/50 rounded-lg p-2 text-center">
+              <div className="text-gray-500 text-xs mb-1">{label}</div>
+              <div className={`text-lg font-bold ${hasProb ? colorClass : 'text-gray-600'}`}>
+                {hasProb ? `${Math.round((prob as number) * 100)}%` : 'n/a'}
+              </div>
+              <div className={`text-xs ${signal ? colorClass : 'text-gray-600'}`}>
+                {signal
+                  ? `${signal === 'BULLISH' ? '▲' : signal === 'BEARISH' ? '▼' : '◆'} ${signal}`
+                  : 'n/a'}
+              </div>
             </div>
-            <div className={`text-xs ${
-              signal === 'BULLISH' ? 'text-green-400' :
-              signal === 'BEARISH' ? 'text-red-400' :
-              'text-yellow-400'
-            }`}>
-              {signal === 'BULLISH' ? '▲' : signal === 'BEARISH' ? '▼' : '◆'} {signal}
-            </div>
-          </div>
-        ))}
+          )
+        })}
       </div>
 
       {/* Quick Summary */}
