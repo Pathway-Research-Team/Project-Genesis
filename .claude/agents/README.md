@@ -17,6 +17,7 @@ Charter changes follow `docs/OFFICIAL/AI_CHANGE_STANDARD.md` and are reviewed by
 | `backend` | Backend implementer | Yes | `ml/` (Flask server) and `app/api/` (proxy routes) |
 | `database` | Data-layer owner, win-rate ground truth | Yes | `prisma/`, `supabase/`, `src/repositories/`, DB client singletons, ingestion, signal/outcome logging |
 | `ml-engineer` | ML pipeline owner, leakage gate | Yes | `ml/train_*.py`, `ml/backtest_*.py`, `ml/config.py`, model promotion into `ml/v6_models/` |
+| `inventor` | Research/ideation — new features & model plans | No | Proposes features + model architectures aimed at the mission; routes to `ml-engineer`'s gate. Never trains or promotes. |
 
 All agents operate under the `docs/OFFICIAL/` hierarchy of truth: `SYSTEM_VISION.md` (P0, direction) → `TRADING_ENGINE_SPEC.md` (P1, runtime behavior — wins for safety) → `SPEC_TEST_TRACE.md` (P2, proof) → `AI_CHANGE_STANDARD.md` (P3, change protocol).
 
