@@ -1,5 +1,10 @@
 'use client'
 
+// [backend 2026-06-14] N-11: TP3 reward now shows the real |tp3 - entry| value instead of a
+//   hardcoded 2x risk that contradicted the displayed R:R ratio.
+// Reason: every on-screen number must trace to a real computed value.
+// Revisit: stable.
+
 import React, { useMemo } from 'react'
 import { CandleData } from './ProfessionalChart/types'
 import {
@@ -281,7 +286,9 @@ function SignalCard({ signal }: { signal: FvgStrategySignal }) {
             ${signal.tp3.toFixed(2)}
           </div>
           <div className="text-xs text-gray-500 mt-1">
-            +${(signal.riskAmount * 2).toFixed(2)} reward
+            {/* [backend 2026-06-14] N-11: real TP3 reward = |tp3 - entry|, not a hardcoded 2x risk
+                 that contradicted the displayed R:R ratio. */}
+            +${Math.abs(signal.tp3 - signal.entryPrice).toFixed(2)} reward
           </div>
         </div>
       </div>

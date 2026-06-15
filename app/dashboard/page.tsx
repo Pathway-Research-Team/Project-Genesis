@@ -5,9 +5,13 @@ import { useState, useEffect, useMemo } from 'react'
 import { useMultiTickerData } from '@/hooks/useMultiTickerData'
 import { NorthstarPanel } from '@/components/NorthstarPanel'
 import { ModelCarousel } from '@/components/ModelCarousel'
-import { SwingRecommendation, type SwingData } from '@/components/SwingRecommendation'
-import { IntradayRecommendation } from '@/components/IntradayRecommendation'
 import { polygonWebSocketService, Trade } from '@/services/polygonWebSocket'
+
+// [backend 2026-06-14] de-noise: removed dead northstar fetch loop + swing/intraday state,
+//   the unmodeled-ticker card, the duplicate intraday recommendations panel, and two unused
+//   action-label helpers; standardized late/early session labels.
+// Reason: each rendered a confusing or fabricated half-card or burned a 60s poll feeding nothing.
+// Revisit: stable.
 
 // [backend 2026-06-13] Aligned to the real /api/v2/trading-directions contract (council fix D2).
 // Reason: this interface declared keys (probability_a/probability_b non-null, model_accuracy,
@@ -53,25 +57,6 @@ interface ModelsResponse {
   models?: Record<string, ModelStatus>
 }
 
-// Convert LONG/SHORT to user-friendly actions
-const getActionLabel = (action: string, isBullish: boolean): string => {
-  if (action === 'NO_TRADE') return 'NO TRADE'
-  return isBullish ? 'BUY CALL' : 'BUY PUT'
-}
-
-const getActionDescription = (action: string, session: 'early' | 'late', price11am: number | null, todayOpen: number | null): string => {
-  if (action === 'NO_TRADE') return 'Signal not strong enough - wait for clearer direction'
-  if (session === 'late' && price11am) {
-    const target = action === 'LONG' ? 'above' : 'below'
-    return `Model predicts close will be ${target} $${price11am.toFixed(2)} (11 AM price)`
-  }
-  if (todayOpen) {
-    const target = action === 'LONG' ? 'above' : 'below'
-    return `Model predicts close will be ${target} $${todayOpen.toFixed(2)} (open price)`
-  }
-  return action === 'LONG' ? 'Bullish signal - expecting price to rise' : 'Bearish signal - expecting price to fall'
-}
-
 // Top-level shape from app/api/v2/trading-directions/route.ts. The proxy no longer
 // synthesizes the best-ticker / summary / ET-clock fields (Flask never produced them).
 interface TradingData {
@@ -84,7 +69,7 @@ interface TradingData {
   reason?: string
 }
 
-const SYMBOLS = ['SPY', 'QQQ', 'IWM', 'UVXY']
+const SYMBOLS = ['SPY', 'QQQ', 'IWM']
 
 // Track locked signals to prevent flip-flopping
 interface LockedSignal {
@@ -154,8 +139,6 @@ export default function Dashboard() {
   const [lockedSignals, setLockedSignals] = useState<LockedSignals>({})
   const [livePrices, setLivePrices] = useState<Map<string, LivePriceData>>(new Map())
   const [wsConnected, setWsConnected] = useState(false)
-  const [swingDataMap, setSwingDataMap] = useState<Map<string, SwingData>>(new Map())
-  const [intradayDataMap, setIntradayDataMap] = useState<Map<string, any>>(new Map())
   // Gate-verified extreme-bucket accuracy per ticker from /api/v2/models (null when proxy down).
   const [modelsData, setModelsData] = useState<ModelsResponse | null>(null)
 
@@ -231,34 +214,6 @@ export default function Dashboard() {
 
     fetchModels()
     const interval = setInterval(fetchModels, 60000)
-    return () => clearInterval(interval)
-  }, [])
-
-  // Fetch swing and intraday data for AI recommendations
-  useEffect(() => {
-    const fetchSwingData = async () => {
-      try {
-        // Fetch for each symbol
-        for (const symbol of SYMBOLS) {
-          const response = await fetch(`/api/v2/northstar?ticker=${symbol}`)
-          if (response.ok) {
-            const data = await response.json()
-            const tickerData = data.tickers?.[symbol]
-            if (tickerData?.swing) {
-              setSwingDataMap(prev => new Map(prev).set(symbol, tickerData.swing))
-            }
-            if (tickerData?.northstar) {
-              setIntradayDataMap(prev => new Map(prev).set(symbol, tickerData.northstar))
-            }
-          }
-        }
-      } catch (err) {
-        console.error('Failed to fetch swing data:', err)
-      }
-    }
-
-    fetchSwingData()
-    const interval = setInterval(fetchSwingData, 60000)
     return () => clearInterval(interval)
   }, [])
 
@@ -515,14 +470,14 @@ export default function Dashboard() {
                 ? 'bg-green-500/20 text-green-400'
                 : 'bg-yellow-500/20 text-yellow-400'
             }`}>
-              {tradingData.session === 'late' ? '🎯 Peak Accuracy' : '⏳ Early Session'}
+              {tradingData.session === 'late' ? '🎯 Late session — higher accuracy' : '⏳ Early session — lower accuracy'}
             </span>
           )}
         </div>
       </div>
 
       {/* Ticker Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {tickers.map(ticker => (
           <div
             key={ticker.symbol}
@@ -620,7 +575,7 @@ export default function Dashboard() {
                 <div className="mb-4 space-y-2">
                   {ticker.session === 'early' && (
                     <div className="p-2 bg-yellow-500/10 border border-yellow-500/30 rounded text-xs text-center">
-                      <span className="text-yellow-400">Early Session - Signal Accuracy Lower</span>
+                      <span className="text-yellow-400">⏳ Early session — lower accuracy</span>
                       <div className="text-yellow-300/70">Wait for 11 AM for higher confidence signals</div>
                     </div>
                   )}
@@ -701,21 +656,6 @@ export default function Dashboard() {
         <ModelCarousel ticker="SPY" />
         <ModelCarousel ticker="QQQ" />
         <ModelCarousel ticker="IWM" />
-      </div>
-
-      {/* AI Trading Recommendations */}
-      <div className="mt-6">
-        <div className="flex items-center justify-between mb-4">
-          <h3 className="text-lg font-semibold text-white">AI Trading Recommendations</h3>
-          <span className="text-xs px-2 py-1 rounded bg-cyan-500/20 text-cyan-400">
-            V6 Intraday Model
-          </span>
-        </div>
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          <IntradayRecommendation symbol="SPY" />
-          <IntradayRecommendation symbol="QQQ" />
-          <IntradayRecommendation symbol="IWM" />
-        </div>
       </div>
 
       {/* Northstar Phase Pipeline */}

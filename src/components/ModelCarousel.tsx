@@ -15,6 +15,11 @@ import { useState, useEffect } from 'react'
 //   upstream, so the CONFLICT card below could never render.
 // Revisit: R9 restores accuracy display sourced from the /models manifest.
 
+// [backend 2026-06-14] P-1/N-12: removed the fabricated Historical Win Rate table and the
+//   hostname-branched error copy; one neutral "ML service unreachable" state remains.
+// Reason: invented win rates and dev-only instructions are both display-fidelity violations.
+// Revisit: real win rates return only from the /models manifest (R9); error copy stable.
+
 type Signal = 'BULLISH' | 'BEARISH' | 'NEUTRAL'
 
 interface IntradayPrediction {
@@ -55,56 +60,11 @@ interface ModelData {
   alignment?: Alignment | null
 }
 
-// ========================
-// HISTORICAL WIN RATES - SPECIFIC BY MODEL & TICKER
-// Walk-forward tested 2020-2025 (train only on prior years)
-// ========================
-
-// Win rates by ticker, timeframe, and confidence level
-// From actual walk-forward backtest results
-const WIN_RATES = {
-  // Intraday model win rates by session
-  intraday: {
-    early: {  // Before 11 AM - Target A (Close > Open)
-      SPY: { strong: 0.67, moderate: 0.62, neutral: 0.50 },
-      QQQ: { strong: 0.65, moderate: 0.60, neutral: 0.50 },
-      IWM: { strong: 0.63, moderate: 0.58, neutral: 0.50 }
-    },
-    late_a: {  // After 11 AM - Target A (Close > Open)
-      SPY: { strong: 0.89, moderate: 0.78, neutral: 0.50 },
-      QQQ: { strong: 0.87, moderate: 0.76, neutral: 0.50 },
-      IWM: { strong: 0.85, moderate: 0.74, neutral: 0.50 }
-    },
-    late_b: {  // After 11 AM - Target B (Close > 11 AM)
-      SPY: { strong: 0.79, moderate: 0.71, neutral: 0.50 },
-      QQQ: { strong: 0.77, moderate: 0.69, neutral: 0.50 },
-      IWM: { strong: 0.75, moderate: 0.67, neutral: 0.50 }
-    }
-  },
-  // Swing model win rates by horizon
-  swing_1d: {
-    SPY: { strong: 0.71, moderate: 0.62, neutral: 0.50 },  // 71% at >70%
-    QQQ: { strong: 0.69, moderate: 0.66, neutral: 0.50 },
-    IWM: { strong: 0.72, moderate: 0.65, neutral: 0.50 }
-  },
-  swing_3d: {
-    SPY: { strong: 0.92, moderate: 0.78, neutral: 0.50 },  // 92% at >80% (best horizon)
-    QQQ: { strong: 0.94, moderate: 0.76, neutral: 0.50 },
-    IWM: { strong: 0.93, moderate: 0.74, neutral: 0.50 }
-  },
-  swing_5d: {
-    SPY: { strong: 0.858, moderate: 0.72, neutral: 0.50 },  // 85.8% at >80%
-    QQQ: { strong: 0.84, moderate: 0.70, neutral: 0.50 },
-    IWM: { strong: 0.76, moderate: 0.64, neutral: 0.50 }
-  },
-  swing_10d: {
-    SPY: { strong: 0.78, moderate: 0.66, neutral: 0.50 },
-    QQQ: { strong: 0.76, moderate: 0.64, neutral: 0.50 },
-    IWM: { strong: 0.68, moderate: 0.58, neutral: 0.50 }
-  }
-}
-
-type ConfidenceKey = 'strong' | 'moderate' | 'neutral'
+// [backend 2026-06-14] P-1: deleted the static per-ticker/per-horizon win-rate table and
+//   its lookup helper. It rendered invented numbers (e.g. SPY 3-day 92%) as real
+//   performance — a fabricated metric, banned by the display-fidelity charter.
+// Revisit: v6_accuracy is intraday-session only (no swing horizons); a real win-rate
+//   display returns only when sourced from the /models manifest for matching horizons.
 
 // ========================
 // CAROUSEL VIEWS
@@ -288,20 +248,18 @@ export function ModelCarousel({ ticker = 'SPY' }: ModelCarouselProps) {
   }
 
   // Error state
+  // [backend 2026-06-14] N-12: one neutral message, no hostname branch / dev-server copy.
+  // Reason: the local dev-server instruction branch leaked into the production UI.
+  // Revisit: stable. 60s retry interval (in the effect) is unchanged.
   if (error || !data) {
-    const isProduction = typeof window !== 'undefined' && !window.location.hostname.includes('localhost')
     return (
       <div className="bg-gray-900 border border-gray-800 rounded-lg p-6">
         <div className="flex items-center gap-2 mb-2">
           <span className="text-lg font-bold text-gray-400">{ticker}</span>
-          <span className="text-yellow-400 text-sm">⚠ ML Server Offline</span>
+          <span className="text-yellow-400 text-sm">⚠ Unavailable</span>
         </div>
         <div className="text-gray-500 text-xs">
-          {isProduction ? (
-            <span>ML predictions require running the server locally</span>
-          ) : (
-            <span>Start server: <code className="bg-gray-800 px-1 rounded">cd ml && python -m server.app</code></span>
-          )}
+          Model predictions temporarily unavailable — ML service unreachable
         </div>
       </div>
     )
@@ -333,31 +291,6 @@ export function ModelCarousel({ ticker = 'SPY' }: ModelCarouselProps) {
     }
   }
 
-  // Get historical win rate - specific by ticker, model, and confidence
-  const getHistoricalWinRate = (
-    confidence: 'STRONG' | 'MODERATE' | 'WEAK',
-    modelType: 'early' | 'late_a' | 'late_b' | '1d' | '3d' | '5d' | '10d'
-  ): number => {
-    const tickerKey = (ticker === 'SPY' || ticker === 'QQQ' || ticker === 'IWM') ? ticker : 'SPY'
-    const confKey: ConfidenceKey = confidence === 'STRONG' ? 'strong' : confidence === 'MODERATE' ? 'moderate' : 'neutral'
-
-    if (modelType === 'early') {
-      return WIN_RATES.intraday.early[tickerKey][confKey]
-    } else if (modelType === 'late_a') {
-      return WIN_RATES.intraday.late_a[tickerKey][confKey]
-    } else if (modelType === 'late_b') {
-      return WIN_RATES.intraday.late_b[tickerKey][confKey]
-    } else if (modelType === '1d') {
-      return WIN_RATES.swing_1d[tickerKey][confKey]
-    } else if (modelType === '3d') {
-      return WIN_RATES.swing_3d[tickerKey][confKey]
-    } else if (modelType === '5d') {
-      return WIN_RATES.swing_5d[tickerKey][confKey]
-    } else {
-      return WIN_RATES.swing_10d[tickerKey][confKey]
-    }
-  }
-
   // Get prediction data for current view.
   // Returns null when the model is not loaded or the probability is null —
   // a missing model must never masquerade as a 50% / NEUTRAL prediction.
@@ -369,14 +302,11 @@ export function ModelCarousel({ ticker = 'SPY' }: ModelCarouselProps) {
         : data.intraday.target_a_prob
       if (prob == null) return null
       const { direction, action, confidence } = getSignalFromProb(prob)
-      // Use late_b for late session (Close > 11 AM), early for morning
-      const modelType = data.intraday.session === 'late' ? 'late_b' : 'early'
       return {
         probability: prob,
         direction,
         action,
         confidence,
-        historicalWinRate: getHistoricalWinRate(confidence, modelType),
         target: data.intraday.session === 'late' ? 'Close > 11 AM' : 'Close > Open'
       }
     } else if (view === 'swing1d') {
@@ -388,7 +318,6 @@ export function ModelCarousel({ ticker = 'SPY' }: ModelCarouselProps) {
         direction,
         action,
         confidence,
-        historicalWinRate: getHistoricalWinRate(confidence, '1d'),
         target: 'Price tomorrow'
       }
     } else if (view === 'swing3d') {
@@ -400,7 +329,6 @@ export function ModelCarousel({ ticker = 'SPY' }: ModelCarouselProps) {
         direction,
         action,
         confidence,
-        historicalWinRate: getHistoricalWinRate(confidence, '3d'),
         target: 'Price in 3 days'
       }
     } else if (view === 'next') {
@@ -412,7 +340,6 @@ export function ModelCarousel({ ticker = 'SPY' }: ModelCarouselProps) {
         direction,
         action,
         confidence,
-        historicalWinRate: getHistoricalWinRate(confidence, '5d'),
         target: 'Price in 5 days'
       }
     } else {
@@ -424,7 +351,6 @@ export function ModelCarousel({ ticker = 'SPY' }: ModelCarouselProps) {
         direction,
         action,
         confidence,
-        historicalWinRate: getHistoricalWinRate(confidence, '10d'),
         target: 'Price in 10 days'
       }
     }
@@ -519,18 +445,8 @@ export function ModelCarousel({ ticker = 'SPY' }: ModelCarouselProps) {
               )}
             </div>
 
-            {/* Model Info with Win Rate */}
-            <div className="grid grid-cols-2 gap-3 text-sm">
-              <div className="bg-gray-800/50 rounded p-3">
-                <div className="text-gray-500 text-xs">Historical Win Rate</div>
-                <div className={`text-lg font-bold ${
-                  prediction.confidence === 'STRONG' ? 'text-emerald-400' :
-                  prediction.confidence === 'MODERATE' ? 'text-blue-400' :
-                  'text-gray-400'
-                }`}>
-                  {Math.round(prediction.historicalWinRate * 100)}%
-                </div>
-              </div>
+            {/* Model Info */}
+            <div className="grid grid-cols-1 gap-3 text-sm">
               <div className="bg-gray-800/50 rounded p-3">
                 <div className="text-gray-500 text-xs">Timeframe</div>
                 <div className="text-white font-medium">

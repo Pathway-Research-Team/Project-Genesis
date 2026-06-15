@@ -1,5 +1,11 @@
 'use client'
 
+// [backend 2026-06-14] Display-honesty pass: gated LIVE badge (P-4), dropped stale Sentiment banner
+//   (N-8), deleted fabricated MTF panel (N-9), removed spot-multiple entry rows (N-10), cut hot-path
+//   console.log spam (N-14).
+// Reason: every on-screen number must trace to a real model/feed output; no fabricated defaults.
+// Revisit: stable.
+
 import { useParams, useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { useState, useEffect, useMemo, useCallback } from 'react'
@@ -16,7 +22,6 @@ import {
   recommendedBarLimit,
   intervalLabelToDisplayTimeframe,
 } from '@/utils/timeframePolicy'
-import { detectFvgPatterns } from '@/components/ProfessionalChart/fvgDrawing'
 import type { V6Prediction } from '@/components/ProfessionalChart/types'
 import { ModelCarousel } from '@/components/ModelCarousel'
 import { TickerSignalCard, type V6Signal, type NorthstarData } from '@/components/TickerSignalCard'
@@ -68,15 +73,6 @@ const formatVolumeValue = (value: number) => {
   if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(2)}M`
   if (value >= 1_000) return `${(value / 1_000).toFixed(2)}K`
   return value.toFixed(0)
-}
-
-interface TimeframeAnalysis {
-  timeframe: string
-  signal: 'Strong Buy' | 'Buy' | 'Neutral' | 'Sell' | 'Strong Sell'
-  strength: number
-  fvgSignal?: 'Bullish' | 'Bearish' | 'Neutral'
-  fvgCount?: number
-  fvgConfidence?: number
 }
 
 interface TickerDetails {
@@ -138,7 +134,6 @@ export default function TickerPage() {
   const getBarLimit = (tf: Timeframe): number => {
     const baseLimit = recommendedBarLimit(tf, dataDisplayTimeframe)
     const total = baseLimit + additionalBarsToLoad
-    console.log(`[⚙️ LIMIT] ${tf}/${dataDisplayTimeframe}: ${baseLimit} + ${additionalBarsToLoad} = ${total} bars`)
     return total
   }
 
@@ -363,8 +358,8 @@ export default function TickerPage() {
   }, [symbol, livePrice])
 
   // WebSocket connection for real-time streaming - ALWAYS enabled
-  const handleWsBar = useCallback((bar: AggregateBar) => {
-    console.log('[TickerPage] WebSocket bar received:', bar);
+  const handleWsBar = useCallback((_bar: AggregateBar) => {
+    // [backend 2026-06-14] N-14: dropped per-bar console.log (fired on every WS aggregate).
   }, [])
 
   const {
@@ -416,7 +411,6 @@ export default function TickerPage() {
       return polygonData
     }
     const merged = mergeCandlesReplacing(polygonData, realtimeBarsForView)
-    console.log(`[TickerPage] Applied ${realtimeBarsForView.length} realtime bars onto ${polygonData.length} historical bars → ${merged.length}`)
     return merged
   }, [polygonData, realtimeBarsForView])
 
@@ -597,173 +591,10 @@ export default function TickerPage() {
 
   const liveSignal = calculateSignal()
 
-  // Calculate multi-timeframe signals from existing data
-  const calculateTimeframeSignals = (): TimeframeAnalysis[] => {
-    if (polygonData.length < 20) {
-      return []
-    }
-
-    const getSignalFromRSI = (rsiValue: number, trend: string): { signal: 'Strong Buy' | 'Buy' | 'Neutral' | 'Sell' | 'Strong Sell'; strength: number } => {
-      let strength = 50
-      let signal: 'Strong Buy' | 'Buy' | 'Neutral' | 'Sell' | 'Strong Sell' = 'Neutral'
-
-      // RSI-based scoring
-      if (rsiValue < 30) {
-        strength = 80
-        signal = trend.includes('Bullish') ? 'Strong Buy' : 'Buy'
-      } else if (rsiValue < 40) {
-        strength = 70
-        signal = 'Buy'
-      } else if (rsiValue > 70) {
-        strength = 80
-        signal = trend.includes('Bearish') ? 'Strong Sell' : 'Sell'
-      } else if (rsiValue > 60) {
-        strength = 65
-        signal = 'Sell'
-      } else {
-        strength = 50
-        signal = 'Neutral'
-      }
-
-      // Adjust based on trend
-      if (trend.includes('Bullish')) strength += 10
-      else if (trend.includes('Bearish')) strength -= 10
-
-      return { signal, strength: Math.max(25, Math.min(95, strength)) }
-    }
-
-    // Use different windows of data to simulate timeframes
-    const recent5 = polygonData.slice(-5)
-    const recent15 = polygonData.slice(-15)
-    const recent30 = polygonData.slice(-30)
-    const recent60 = polygonData.slice(-60)
-
-    const rsi5 = recent5.length >= 5 ? calculateRSI(recent5, 5) : rsi
-    const rsi15 = recent15.length >= 14 ? calculateRSI(recent15) : rsi
-    const rsi30 = recent30.length >= 14 ? calculateRSI(recent30) : rsi
-    const rsi60 = recent60.length >= 14 ? calculateRSI(recent60) : rsi
-
-    const trend5 = recent5.length >= 5 ? calculateTrend(recent5) : trend
-    const trend15 = recent15.length >= 15 ? calculateTrend(recent15) : trend
-    const trend30 = recent30.length >= 20 ? calculateTrend(recent30) : trend
-    const trend60 = recent60.length >= 20 ? calculateTrend(recent60) : trend
-
-    const sig5 = getSignalFromRSI(rsi5, trend5)
-    const sig15 = getSignalFromRSI(rsi15, trend15)
-    const sig30 = getSignalFromRSI(rsi30, trend30)
-    const sig60 = getSignalFromRSI(rsi60, trend60)
-
-    // FVG Pattern Detection for each timeframe window
-      const analyzeFvgWindow = (data: any[]): { signal: 'Bullish' | 'Bearish' | 'Neutral'; count: number; confidence: number } => {
-      if (data.length < 10) return { signal: 'Neutral', count: 0, confidence: 0 }
-
-        const patterns = detectFvgPatterns(data, { recentOnly: true, minGapPct: 0.15, maxGapPct: 3.0 })
-
-      if (patterns.length === 0) return { signal: 'Neutral', count: 0, confidence: 0 }
-
-      // Count bullish vs bearish
-      const bullishPatterns = patterns.filter(p => p.type === 'bullish')
-      const bearishPatterns = patterns.filter(p => p.type === 'bearish')
-
-      // Calculate average confidence
-      const avgConfidence = patterns.reduce((sum, p) => sum + p.validationScore, 0) / patterns.length * 100
-
-      // Determine overall signal
-      let signal: 'Bullish' | 'Bearish' | 'Neutral' = 'Neutral'
-      if (bullishPatterns.length > bearishPatterns.length) {
-        signal = 'Bullish'
-      } else if (bearishPatterns.length > bullishPatterns.length) {
-        signal = 'Bearish'
-      }
-
-      return { signal, count: patterns.length, confidence: Math.round(avgConfidence) }
-    }
-
-    const fvg5 = analyzeFvgWindow(recent5)
-    const fvg15 = analyzeFvgWindow(recent15)
-    const fvg30 = analyzeFvgWindow(recent30)
-    const fvg60 = analyzeFvgWindow(recent60)
-    const fvgOverall = analyzeFvgWindow(polygonData.slice(-100)) // Last 100 bars for overall
-
-    // Map to actual timeframe labels based on current chart timeframe
-    const getTimeframeLabel = (bars: number): string => {
-      // If viewing 15m chart, 5 bars = 75min (~1h), 15 bars = 4h, etc.
-      if (timeframe === '15m') {
-        if (bars === 5) return '1 Hour'
-        if (bars === 15) return '4 Hours'
-        if (bars === 30) return '8 Hours'
-        if (bars === 60) return '1 Day'
-      }
-      // If viewing 1h chart, 5 bars = 5h, 15 bars = 15h, etc.
-      if (timeframe === '1h') {
-        if (bars === 5) return '5 Hours'
-        if (bars === 15) return '15 Hours'
-        if (bars === 30) return '30 Hours'
-        if (bars === 60) return '2.5 Days'
-      }
-      // If viewing 4h chart
-      if (timeframe === '4h') {
-        if (bars === 5) return '20 Hours'
-        if (bars === 15) return '2.5 Days'
-        if (bars === 30) return '5 Days'
-        if (bars === 60) return '10 Days'
-      }
-      // If viewing 1d chart
-      if (timeframe === '1d') {
-        if (bars === 5) return '1 Week'
-        if (bars === 15) return '3 Weeks'
-        if (bars === 30) return '1 Month'
-        if (bars === 60) return '3 Months'
-      }
-      // Default to bar count
-      return `${bars} Bars`
-    }
-
-    return [
-      {
-        timeframe: getTimeframeLabel(5),
-        signal: sig5.signal,
-        strength: sig5.strength,
-        fvgSignal: fvg5.signal,
-        fvgCount: fvg5.count,
-        fvgConfidence: fvg5.confidence
-      },
-      {
-        timeframe: getTimeframeLabel(15),
-        signal: sig15.signal,
-        strength: sig15.strength,
-        fvgSignal: fvg15.signal,
-        fvgCount: fvg15.count,
-        fvgConfidence: fvg15.confidence
-      },
-      {
-        timeframe: getTimeframeLabel(30),
-        signal: sig30.signal,
-        strength: sig30.strength,
-        fvgSignal: fvg30.signal,
-        fvgCount: fvg30.count,
-        fvgConfidence: fvg30.confidence
-      },
-      {
-        timeframe: getTimeframeLabel(60),
-        signal: sig60.signal,
-        strength: sig60.strength,
-        fvgSignal: fvg60.signal,
-        fvgCount: fvg60.count,
-        fvgConfidence: fvg60.confidence
-      },
-      {
-        timeframe: 'Overall',
-        signal: liveSignal.recommendation as any,
-        strength: liveSignal.confidence,
-        fvgSignal: fvgOverall.signal,
-        fvgCount: fvgOverall.count,
-        fvgConfidence: fvgOverall.confidence
-      },
-    ]
-  }
-
-  const timeframeSignals = calculateTimeframeSignals()
+  // [backend 2026-06-14] N-9: removed calculateTimeframeSignals + its render block. It sliced the
+  //   same polygonData array into <10-bar sub-windows and mislabeled them as calendar horizons
+  //   ("1 Hour / 4 Hours / 1 Day / 1 Week"). The real multi-timeframe analysis is TickerSignalCard
+  //   (Northstar). Fabricated horizons are display-fidelity violations, so the whole derivation is gone.
 
   // Calculate today's high/low from recent data
   const activeChartData = useMemo(() => {
@@ -937,14 +768,6 @@ export default function TickerPage() {
     )
   }
 
-  const getSignalColor = (signal: string) => {
-    if (signal.includes('Strong Buy')) return 'text-green-400'
-    if (signal.includes('Buy')) return 'text-green-300'
-    if (signal.includes('Strong Sell')) return 'text-red-400'
-    if (signal.includes('Sell')) return 'text-red-300'
-    return 'text-yellow-400'
-  }
-
   return (
     <div className="min-h-screen bg-black text-white animate-in fade-in duration-300">
       {/* Data Source Banner */}
@@ -955,9 +778,6 @@ export default function TickerPage() {
               <div className="flex items-center gap-4">
                 <span className="text-green-400 font-semibold">✓ Live Data Active</span>
                 <span className="text-gray-400">Price, Chart, RSI, MACD, Trend - Real-time from Polygon.io</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="text-gray-500">Sentiment & Options: Estimated</span>
               </div>
             </div>
           </div>
@@ -977,14 +797,30 @@ export default function TickerPage() {
             <div className="flex flex-row items-center justify-between gap-2 flex-wrap ticker-header__row">
               <div className="flex flex-row items-baseline gap-2 sm:gap-4 ticker-header__titleGroup">
                 <h1 className="text-xl sm:text-3xl font-bold ticker-header__title">{ticker.symbol}</h1>
-                {/* Real-time Trade Stream Indicator */}
-                <div className="flex items-center gap-1.5 px-2 py-1 rounded-md bg-green-500/20 border border-green-500">
-                  <span className="w-2 h-2 rounded-full bg-green-400 animate-pulse"></span>
-                  <span className="text-xs font-bold text-green-400">LIVE</span>
-                  {tradeCount > 0 && (
-                    <span className="text-[10px] text-green-300">{tradeCount} trades</span>
-                  )}
-                </div>
+                {/* [backend 2026-06-14] P-4: green LIVE only when the socket is connected AND a real
+                     trade arrived inside the last 60s — a connected socket with no recent trades
+                     (off-hours/weekends) reads DELAYED, a disconnected one OFFLINE. Never paint a
+                     static green "LIVE" over a stale feed (mirrors the dashboard A12 fix). */}
+                {(() => {
+                  const wsFresh = wsConnected && lastTradeTime > 0 && Date.now() - lastTradeTime < 60000
+                  if (wsFresh) {
+                    return (
+                      <div className="flex items-center gap-1.5 px-2 py-1 rounded-md bg-green-500/20 border border-green-500">
+                        <span className="w-2 h-2 rounded-full bg-green-400 animate-pulse"></span>
+                        <span className="text-xs font-bold text-green-400">LIVE</span>
+                        {tradeCount > 0 && (
+                          <span className="text-[10px] text-green-300">{tradeCount} trades</span>
+                        )}
+                      </div>
+                    )
+                  }
+                  return (
+                    <div className="flex items-center gap-1.5 px-2 py-1 rounded-md bg-gray-700/40 border border-gray-600">
+                      <span className="w-2 h-2 rounded-full bg-gray-500"></span>
+                      <span className="text-xs font-bold text-gray-400">{wsConnected ? 'DELAYED' : 'OFFLINE'}</span>
+                    </div>
+                  )
+                })()}
                 <span className="text-xs sm:text-sm text-gray-500 font-medium" title={`Visible: ${visibleBarCount} / Total: ${chartData.length} bars • Timeframe: ${timeframe}, Range: ${displayTimeframe}`}>
                   {visibleBarCount} bars
                 </span>
@@ -1147,11 +983,8 @@ export default function TickerPage() {
               showMLOverlay={showMLOverlay}
               v6Prediction={v6Prediction || undefined}
               onTimeframeChange={(tf, displayTf, intervalLabelOverride) => {
-                console.log('[TickerPage] Timeframe changed to:', tf, 'Display:', displayTf, 'Interval:', intervalLabelOverride);
-
                 // Try to switch using cache for instant transition
-                const wasCached = timeframeCache.switchTimeframe(displayTf);
-                console.log(`[TickerPage] Timeframe switch was ${wasCached ? 'instant (cached)' : 'slow (fetching)'}`);
+                timeframeCache.switchTimeframe(displayTf);
 
                 setTimeframe(tf as any);
                 setDisplayTimeframe(displayTf);
@@ -1265,66 +1098,8 @@ export default function TickerPage() {
         </div>
       </section>
 
-      {/* Timeframe Analysis Section */}
-      <section className="bg-gray-900 border-b border-gray-800 p-4">
-        <div className="max-w-7xl mx-auto">
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="text-sm text-gray-400 font-semibold tracking-wider">MULTI-TIMEFRAME ANALYSIS</h3>
-            {polygonData.length > 20 && <span className="text-xs text-green-400">✓ Live Calculations</span>}
-          </div>
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4">
-            {timeframeSignals.map((tf) => (
-              <div key={tf.timeframe} className="text-center bg-gray-800/50 rounded-lg p-3 border border-gray-700/50">
-                <div className="text-xs text-gray-500 mb-2 font-medium">{tf.timeframe}</div>
-
-                {/* RSI/Trend Signal */}
-                <div className={`text-xs sm:text-sm font-bold mb-1 ${getSignalColor(tf.signal)}`}>
-                  {tf.signal}
-                </div>
-                <div className="w-full h-1.5 bg-gray-700 rounded-full overflow-hidden mb-2">
-                  <div
-                    className={`h-full rounded-full transition-all duration-300 ${
-                      tf.signal.includes('Buy') ? 'bg-green-400' :
-                      tf.signal.includes('Sell') ? 'bg-red-400' :
-                      'bg-yellow-400'
-                    }`}
-                    style={{ width: `${tf.strength}%` }}
-                  />
-                </div>
-                <div className="text-xs text-gray-500 mb-2">{tf.strength}%</div>
-
-                {/* FVG Pattern Analysis */}
-                {tf.fvgCount !== undefined && tf.fvgCount > 0 && (
-                  <div className="pt-2 border-t border-gray-700/50">
-                    <div className="flex items-center justify-center gap-1 mb-1">
-                      <div className={`w-1.5 h-1.5 rounded-full ${
-                        tf.fvgSignal === 'Bullish' ? 'bg-green-400' :
-                        tf.fvgSignal === 'Bearish' ? 'bg-red-400' :
-                        'bg-gray-400'
-                      }`}></div>
-                      <span className={`text-xs font-semibold ${
-                        tf.fvgSignal === 'Bullish' ? 'text-green-400' :
-                        tf.fvgSignal === 'Bearish' ? 'text-red-400' :
-                        'text-gray-400'
-                      }`}>
-                        {tf.fvgSignal} FVG
-                      </span>
-                    </div>
-                    <div className="text-xs text-gray-500">
-                      {tf.fvgCount} pattern{tf.fvgCount > 1 ? 's' : ''} • {tf.fvgConfidence}%
-                    </div>
-                  </div>
-                )}
-                {tf.fvgCount === 0 && (
-                  <div className="pt-2 border-t border-gray-700/50">
-                    <div className="text-xs text-gray-600">No FVG patterns</div>
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
+      {/* [backend 2026-06-14] N-9: MULTI-TIMEFRAME ANALYSIS panel removed — it relabeled one bar
+           series sliced into sub-windows as fake calendar horizons. Real MTF is TickerSignalCard. */}
 
       {/* Main Trading Analysis Section */}
       <main className="max-w-7xl mx-auto px-4 py-4 sm:py-6">
@@ -1337,15 +1112,9 @@ export default function TickerPage() {
               <h3 className="text-blue-400 font-semibold uppercase text-sm tracking-wider">Entry Points</h3>
             </div>
             <div className="space-y-4">
-              <div className="bg-gray-800/50 rounded-lg p-3">
-                <div className="text-gray-400 text-xs font-medium mb-1">Current Support</div>
-                <div className="text-lg sm:text-xl font-bold">${(livePrice * 0.995).toFixed(2)}</div>
-                <div className="text-xs text-gray-500 mt-1">-0.5% from current</div>
-              </div>
-              <div className="bg-gray-800/50 rounded-lg p-3">
-                <div className="text-gray-400 text-xs font-medium mb-1">Recommended Entry</div>
-                <div className="text-sm sm:text-base font-semibold">${(livePrice * 0.999).toFixed(2)} - ${(livePrice * 1.001).toFixed(2)}</div>
-              </div>
+              {/* [backend 2026-06-14] N-10: removed "Current Support" (livePrice*0.995) and
+                   "Recommended Entry" (livePrice*0.999-1.001) — arithmetic spot-multiples dressed
+                   up as real levels. Only the honest live price below remains. */}
               <div className="bg-cyan-500/10 border border-cyan-500/30 rounded-lg p-3">
                 <div className="text-gray-400 text-xs font-medium mb-1">Optimal Entry (Live)</div>
                 <div className="text-lg sm:text-xl font-bold text-cyan-400">${livePrice.toFixed(2)}</div>

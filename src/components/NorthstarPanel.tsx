@@ -2,6 +2,12 @@
 
 import { useState, useEffect } from 'react'
 
+// [backend 2026-06-14] P-2/P-5/N-12: removed the fabricated daily-change "+0.00%" (field
+//   not in the /mtf payload), rendered "—" instead of a fake $0 price, and replaced the
+//   hostname-branched error copy with one neutral "ML service unreachable" state.
+// Reason: each was an on-screen number/string the model never emitted — display-fidelity law.
+// Revisit: a real daily-change render returns only when /mtf emits the value; error copy stable.
+
 // ========================
 // TOOLTIP DEFINITIONS - Beginner-friendly explanations
 // ========================
@@ -184,9 +190,8 @@ interface TickerAnalysis {
   phase2: Phase2
   phase3: Phase3
   phase4: Phase4
-  current_price: number
+  current_price: number | null
   today_open: number
-  today_change_pct: number
   bars_analyzed: number
   error?: string
 }
@@ -250,11 +255,13 @@ export function NorthstarPanel() {
               const td = tickerData as any
               // If it has northstar property (from MTF), extract it
               if (td.northstar) {
+                // [backend 2026-06-14] P-2/P-5: no daily-change field (it isn't in the /mtf
+                //   payload — hardcoding 0 rendered a fake green "+0.00%"); current_price is
+                //   left null when absent so the render shows "—" instead of a fabricated $0.
                 transformed.tickers[symbol] = {
                   ...td.northstar,
                   symbol,
-                  current_price: td.current_price || td.northstar?.phase1?.key_levels?.current_price || 0,
-                  today_change_pct: 0,
+                  current_price: td.current_price ?? td.northstar?.phase1?.key_levels?.current_price ?? null,
                   bars_analyzed: 0,
                 }
               } else if (td.phase1) {
@@ -314,28 +321,18 @@ export function NorthstarPanel() {
     )
   }
 
+  // [backend 2026-06-14] N-12: one neutral message, no hostname branch / dev-server copy.
+  // Reason: the local dev-server instruction branch leaked into the production UI.
+  // Revisit: stable. 60s retry interval (in the effect) is unchanged.
   if (error || !data) {
-    const isProduction = typeof window !== 'undefined' && !window.location.hostname.includes('localhost')
     return (
       <div className="bg-gray-900 border border-gray-800 rounded-lg p-4">
         <div className="text-yellow-400 text-sm flex items-center gap-2">
           <span>⚠</span>
-          <span>ML Server Not Connected</span>
+          <span>Unavailable</span>
         </div>
         <div className="text-gray-500 text-xs mt-2">
-          {isProduction ? (
-            <>
-              <p>The ML server runs locally and isn't available in production.</p>
-              <p className="mt-1">To see live signals, run the app locally with:</p>
-              <code className="block mt-1 bg-gray-800 px-2 py-1 rounded text-gray-400">
-                cd ml && python -m server.app
-              </code>
-            </>
-          ) : (
-            <>
-              <p>Start ML server: <code className="bg-gray-800 px-1 rounded">cd ml && python -m server.app</code></p>
-            </>
-          )}
+          Model predictions temporarily unavailable — ML service unreachable
         </div>
       </div>
     )
@@ -441,9 +438,8 @@ export function NorthstarPanel() {
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
                 </svg>
               </a>
-              <span className="text-white text-2xl font-bold">${tickerData.current_price}</span>
-              <span className={`text-sm ${tickerData.today_change_pct >= 0 ? 'text-green-400' : 'text-red-400'}`}>
-                {tickerData.today_change_pct >= 0 ? '+' : ''}{tickerData.today_change_pct?.toFixed(2)}%
+              <span className="text-white text-2xl font-bold">
+                {tickerData.current_price ? `$${tickerData.current_price.toFixed(2)}` : '—'}
               </span>
             </div>
             <div className="text-gray-500 text-xs">

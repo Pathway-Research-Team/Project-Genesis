@@ -54,11 +54,15 @@ export async function GET(request: NextRequest) {
   const symbol = searchParams.get('symbol') || 'SPY'
   const currentPrice = parseFloat(searchParams.get('price') || '0')
 
+  // [backend 2026-06-14] Cached hit returns the real prediction verbatim (P-3 fix).
+  //   The old branch rebuilt every level from currentPrice*0.007 with fixed multipliers and
+  //   spread the stale cached probabilities on top, so OLD touch-probabilities rode NEW arithmetic
+  //   levels and were served as authoritative "(ML)" output. Levels/vwap/probabilities must stay
+  //   mutually consistent — there is no model in this route to re-score, so we never recompute.
+  // Reason: stale probabilities on synthetic levels are fabricated data under a real-model badge.
+  // Revisit: stable until this route re-routes through the /api/v2 Flask models.
   // Serve a cached real prediction if fresh
   if (cachedPrediction && Date.now() - cacheTime < CACHE_TTL) {
-    if (currentPrice > 0) {
-      return NextResponse.json(updateLevelsWithPrice(cachedPrediction, currentPrice))
-    }
     return NextResponse.json(cachedPrediction)
   }
 
@@ -186,29 +190,4 @@ except Exception as e:
       reject(new Error('ML inference timeout'))
     }, 10000)
   })
-}
-
-function updateLevelsWithPrice(prediction: MLPrediction, currentPrice: number): MLPrediction {
-  // Recalculate levels using current price as VWAP
-  const unit = currentPrice * 0.007 // ~0.7% of price as unit
-
-  return {
-    ...prediction,
-    vwap: currentPrice,
-    unit,
-    levels: {
-      long: {
-        t1: currentPrice + 0.5 * unit,
-        t2: currentPrice + 1.0 * unit,
-        t3: currentPrice + 1.5 * unit,
-        stop_loss: currentPrice - 1.25 * unit,
-      },
-      short: {
-        t1: currentPrice - 0.5 * unit,
-        t2: currentPrice - 1.0 * unit,
-        t3: currentPrice - 1.5 * unit,
-        stop_loss: currentPrice + 1.25 * unit,
-      },
-    },
-  }
 }
