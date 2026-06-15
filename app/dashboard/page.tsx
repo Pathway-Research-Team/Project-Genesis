@@ -6,6 +6,14 @@ import { useMultiTickerData } from '@/hooks/useMultiTickerData'
 import { NorthstarPanel } from '@/components/NorthstarPanel'
 import { ModelCarousel } from '@/components/ModelCarousel'
 import { polygonWebSocketService, Trade } from '@/services/polygonWebSocket'
+import { fetchLiveWinRate, liveWinRateLabel, type WinRateResponse } from '@/lib/liveWinRate'
+
+// [backend 2026-06-15] Surface the R13 live prediction ledger (overall win rate) honestly.
+// Reason: GET /api/v2/predictions/winrate was live but consumed by zero UI; show the LIVE
+//   number (or the honest "building"/"backtest, not live" empty state while n<10) next to the
+//   backtest MANIFEST accuracy, and relabel that manifest number "backtest" so the two
+//   provenances (ledger live vs manifest backtest) are never conflated.
+// Revisit: stable unless /api/v2/predictions/winrate response shape changes.
 
 // [backend 2026-06-14] de-noise: removed dead northstar fetch loop + swing/intraday state,
 //   the unmodeled-ticker card, the duplicate intraday recommendations panel, and two unused
@@ -141,6 +149,9 @@ export default function Dashboard() {
   const [wsConnected, setWsConnected] = useState(false)
   // Gate-verified extreme-bucket accuracy per ticker from /api/v2/models (null when proxy down).
   const [modelsData, setModelsData] = useState<ModelsResponse | null>(null)
+  // Live prediction-ledger win rate from /api/v2/predictions/winrate (null when fetch fails).
+  // Distinct provenance from modelsData: this is the LIVE (source:'live') number, not backtest.
+  const [winRate, setWinRate] = useState<WinRateResponse | null>(null)
 
   // Get current hour in ET for signal locking
   const getCurrentHourET = () => {
@@ -214,6 +225,19 @@ export default function Dashboard() {
 
     fetchModels()
     const interval = setInterval(fetchModels, 60000)
+    return () => clearInterval(interval)
+  }, [])
+
+  // Fetch the LIVE prediction-ledger win rate (council fix R13). Graceful: fetchLiveWinRate
+  // returns null on any non-ok / network failure, and we render nothing extra in that case —
+  // never a fabricated rate. While n=0 the payload itself carries the honest empty state.
+  useEffect(() => {
+    const loadWinRate = async () => {
+      setWinRate(await fetchLiveWinRate())
+    }
+
+    loadWinRate()
+    const interval = setInterval(loadWinRate, 60000)
     return () => clearInterval(interval)
   }, [])
 
@@ -618,12 +642,14 @@ export default function Dashboard() {
               )
             })()}
 
-            {/* Verified accuracy + reason. Accuracy is the gate-verified extreme-bucket number
-                for the active session from /api/v2/models, or "accuracy unavailable" — never a literal. */}
+            {/* Backtest accuracy + reason. This is the gate-verified extreme-bucket number from
+                the MANIFEST via /api/v2/models (source:'manifest') — a BACKTEST number, NOT live.
+                Labeled "backtest" so it is never conflated with the "X% live (N)" ledger number
+                in the track-record strip below. "accuracy unavailable" when missing — never a literal. */}
             <div className="space-y-2 pt-3 border-t border-gray-800">
               <div className="flex justify-between items-center">
                 <span className="text-gray-500 text-xs">
-                  Verified accuracy
+                  Backtest accuracy
                   {ticker.session && (
                     <span className="text-gray-600"> ({ticker.session})</span>
                   )}
@@ -631,7 +657,7 @@ export default function Dashboard() {
                 {ticker.accuracy != null ? (
                   <span className="text-cyan-400 font-bold text-sm">
                     {Math.round(ticker.accuracy * 100)}%
-                    <span className="ml-1 text-[10px] text-emerald-500 font-normal">verified</span>
+                    <span className="ml-1 text-[10px] text-amber-500 font-normal">backtest</span>
                   </span>
                 ) : (
                   <span className="text-gray-500 text-xs">accuracy unavailable</span>
@@ -662,6 +688,31 @@ export default function Dashboard() {
       <div className="mt-6">
         <NorthstarPanel />
       </div>
+
+      {/* Live track record (council fix R13). OVERALL only — the LIVE ledger win rate from
+          /api/v2/predictions/winrate, a different provenance from the per-card backtest accuracy.
+          - n=0 -> honest muted "building" note (the ledger is "backtest, not live" until Monday's
+            first resolved signals); a real percentage would be fabricated, so we never show one.
+          - 0<n<10 (LIVE_MIN_N) -> "building track record (N signals)" via liveWinRateLabel.
+          - n>=10 -> "Live track record: X% live (correct/n)".
+          On fetch failure (winRate === null) we render nothing. */}
+      {winRate && (() => {
+        const overallLabel = liveWinRateLabel(winRate.overall)
+        return (
+          <div className="mt-6 flex items-center justify-center gap-2 text-sm">
+            {overallLabel ? (
+              <>
+                <span className="text-gray-500">Live track record:</span>
+                <span className="text-emerald-400 font-medium">{overallLabel}</span>
+              </>
+            ) : (
+              <span className="text-gray-600">
+                Building live track record — first signals Monday
+              </span>
+            )}
+          </div>
+        )
+      })()}
 
       {/* Footer */}
       <div className="mt-6 text-center text-gray-600 text-sm">

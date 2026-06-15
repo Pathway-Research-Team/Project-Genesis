@@ -1,6 +1,13 @@
 'use client'
 
 import { useState, useEffect } from 'react'
+import { fetchLiveWinRate, liveWinRateLabel, type WinRateBucket } from '@/lib/liveWinRate'
+
+// [backend 2026-06-15] Surface the R13 live prediction ledger (per-ticker) honestly.
+// Reason: GET /api/v2/predictions/winrate was consumed by zero UI; show this ticker's LIVE
+//   win rate (or the muted "backtest, not live (n=0)" empty state) beside the backtest MANIFEST
+//   accuracy, and relabel that manifest number "backtest" so live vs backtest never conflate.
+// Revisit: stable unless /api/v2/predictions/winrate response shape changes.
 
 // [backend 2026-06-13] Brought the ticker signal card to dashboard display-honesty parity
 //   (council fixes A1/A2): deleted the hardcoded "REAL 2025 backtest" win-rate ladders
@@ -549,6 +556,28 @@ export function TickerSignalCard({
     return () => { cancelled = true; clearInterval(interval) }
   }, [symbol])
 
+  // Live prediction-ledger win rate for THIS ticker (council fix R13). byTicker is an ARRAY
+  // keyed by `scope` (the uppercase symbol) — find by scope, never index by [symbol]. null
+  // until the fetch succeeds; the bucket is null when this symbol has no resolved live signals.
+  const [liveBucket, setLiveBucket] = useState<WinRateBucket | null>(null)
+  useEffect(() => {
+    if (!symbol) return
+    let cancelled = false
+    const loadWinRate = async () => {
+      const payload = await fetchLiveWinRate()
+      if (cancelled) return
+      const bucket = payload?.byTicker?.find(b => b.scope === symbol.toUpperCase()) ?? null
+      setLiveBucket(bucket)
+    }
+    loadWinRate()
+    const interval = setInterval(loadWinRate, 60000)
+    return () => { cancelled = true; clearInterval(interval) }
+  }, [symbol])
+
+  // The honest live label for this ticker: a string ("X% live (N)" / "building...") or null
+  // when there is no live evidence yet (n=0), in which case we show the muted backtest note.
+  const liveLabel = liveWinRateLabel(liveBucket)
+
   // Verified accuracy for the active session — null renders an explicit "unavailable".
   const verifiedAccuracy: number | null = accuracy
     ? (session === 'late' ? accuracy.late : accuracy.early)
@@ -730,14 +759,15 @@ export function TickerSignalCard({
         </div>
       )}
 
-      {/* Verified accuracy — gate-verified extreme-bucket number for the active session from
-          /api/v2/models (the MANIFEST), NOT a hardcoded per-confidence ladder (A1). /api/v2/models
-          does not serve per-confidence-bucket win rates, so we show the one verified session
-          accuracy with its eval window, or an explicit "unavailable" — never a fabricated number. */}
+      {/* Backtest accuracy — gate-verified extreme-bucket number for the active session from
+          /api/v2/models (the MANIFEST), NOT a hardcoded per-confidence ladder (A1). This is a
+          BACKTEST number; it is labeled "backtest" so the LIVE ledger line below (X% live (N))
+          is never conflated with it. /api/v2/models does not serve per-confidence-bucket win
+          rates, so we show the one session accuracy with its eval window, or "unavailable". */}
       {v6.action !== 'NO_TRADE' && v6.models_loaded && (
         <div className="mb-4 pt-3 border-t border-gray-800">
           <div className="text-gray-500 text-xs mb-2">
-            Verified accuracy ({session === 'late' ? 'late' : 'early'} session, {session === 'late' ? 'Target B' : 'Target A'}):
+            Backtest accuracy ({session === 'late' ? 'late' : 'early'} session, {session === 'late' ? 'Target B' : 'Target A'}):
           </div>
           {isFiniteNum(verifiedAccuracy) ? (
             <div className="bg-gray-800/50 rounded p-2 flex items-baseline justify-between">
@@ -745,7 +775,7 @@ export function TickerSignalCard({
                 <span className={`text-lg font-bold ${getAccuracyColor(Math.round(verifiedAccuracy * 100))}`}>
                   {Math.round(verifiedAccuracy * 100)}%
                 </span>
-                <span className="ml-1 text-[10px] text-emerald-500 font-normal">verified</span>
+                <span className="ml-1 text-[10px] text-amber-500 font-normal">backtest</span>
               </div>
               {accuracy?.eval_window && (
                 <span className="text-[10px] text-gray-600 font-mono">eval {accuracy.eval_window}</span>
@@ -756,6 +786,19 @@ export function TickerSignalCard({
               accuracy unavailable
             </div>
           )}
+
+          {/* Live track record for THIS ticker (council fix R13) — a DIFFERENT provenance from
+              the backtest number above. liveLabel is "X% live (N)" once n>=10, "building track
+              record (N)" for 0<n<10, and null when there are no resolved live signals yet (n=0),
+              in which case we show the muted honest empty state. */}
+          <div className="mt-2 flex items-baseline justify-between text-xs">
+            <span className="text-gray-500">Live track record:</span>
+            {liveLabel ? (
+              <span className="text-emerald-400 font-medium">{liveLabel}</span>
+            ) : (
+              <span className="text-gray-600">backtest, not live (n=0)</span>
+            )}
+          </div>
         </div>
       )}
 
