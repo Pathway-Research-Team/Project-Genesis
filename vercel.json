@@ -1,0 +1,13 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "crons": [
+    {
+      "path": "/api/v2/predictions/log",
+      "schedule": "0 14-21 * * 1-5"
+    },
+    {
+      "path": "/api/v2/predictions/backfill",
+      "schedule": "15 21 * * 1-5"
+    }
+  ]
+}
