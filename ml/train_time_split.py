@@ -152,8 +152,20 @@ def calculate_multi_day_features(daily_df, day_idx):
     return features
 
 
-def create_features(bars_so_far, today_open, prev_day, prev_prev_day, daily_df, day_idx, price_11am=None):
-    """Create features optimized for time-split models"""
+def create_features(bars_so_far, today_open, prev_day, prev_prev_day, daily_df, day_idx,
+                    price_11am=None, peer_ctx=None, vixy_ctx=None):
+    """Create features optimized for time-split models
+
+    # [ml-engineer 2026-06-14] EXPERIMENT (branch experiment/intraday-v7-4features):
+    # peer_ctx / vixy_ctx carry cross-asset + vol-regime context for the 5 V7
+    # candidate columns. Their formulas are IDENTICAL to the serving builder
+    # ml/server/v6/features.py (parity by construction). None -> neutral defaults.
+    #   peer_ctx = {
+    #       'gap_mean': float,             # mean peers' (today_open-prev_close)/prev_close
+    #       'current_vs_open_mean': float, # mean peers' (peer_close_now-peer_open)/peer_open
+    #   }   computed by the caller at THIS decision hour (no future bars).
+    #   vixy_ctx = {'vix_proxy_relative': float, 'vixy_gap': float}  (today open only).
+    """
     current_bar = bars_so_far.iloc[-1]
     current_price = current_bar['Close']
     current_hour = current_bar.name.hour
@@ -226,11 +238,108 @@ def create_features(bars_so_far, today_open, prev_day, prev_prev_day, daily_df, 
     features['is_monday'] = 1 if current_bar.name.dayofweek == 0 else 0
     features['is_friday'] = 1 if current_bar.name.dayofweek == 4 else 0
 
+    # -------------------------------------------------------------------------
+    # [ml-engineer 2026-06-14] EXPERIMENT V7 features (5 columns).
+    # IDENTICAL formulas to ml/server/v6/features.py:build_v6_features
+    # (parity by construction). See leakage one-liners in that file.
+    # -------------------------------------------------------------------------
+
+    # (B1) range_expansion = today's range-so-far / mean(prev 5 completed daily ranges).
+    # LEAK-FREE: range_so_far is bars-so-far today; the 5 ranges are completed prior
+    # bars daily_df.iloc[day_idx-5:day_idx] (excludes today = daily_df.iloc[day_idx]).
+    if day_idx >= 5:
+        prev5 = daily_df.iloc[day_idx - 5:day_idx]
+        prev5_ranges = (prev5['High'] - prev5['Low']).tolist()
+        mean_prev5_range = float(np.mean(prev5_ranges)) if prev5_ranges else 0.0
+        features['range_expansion'] = (range_so_far / mean_prev5_range
+                                       if mean_prev5_range > 0 else 1.0)
+    else:
+        features['range_expansion'] = 1.0
+
+    # (A1/A2) peer features — precomputed by the caller at THIS decision hour.
+    peer_ctx = peer_ctx or {}
+    features['peer_gap_mean'] = peer_ctx.get('gap_mean', 0.0)
+    features['peer_current_vs_open_mean'] = peer_ctx.get('current_vs_open_mean', 0.0)
+
+    # (A5) VIXY vol-regime — precomputed by the caller (today open only).
+    vixy_ctx = vixy_ctx or {}
+    features['vix_proxy_relative'] = vixy_ctx.get('vix_proxy_relative', 1.0)
+    features['vixy_gap'] = vixy_ctx.get('vixy_gap', 0.0)
+
     return features
 
 
-def create_time_split_samples(ticker, daily_df, hourly_df, start_date, end_date):
-    """Create samples split by time of day"""
+def _peer_gap_for_day(peer_daily_df, day):
+    """(peer_today_open - peer_prev_close)/peer_prev_close for one peer on `day`.
+
+    LEAK-FREE: today open (9:30) + completed prior close. Returns None if the
+    peer has no bar on `day` or no prior bar.
+    """
+    if peer_daily_df is None or day not in peer_daily_df.index:
+        return None
+    dates = list(peer_daily_df.index)
+    di = dates.index(day)
+    if di < 1:
+        return None
+    today_o = peer_daily_df.iloc[di]['Open']
+    prev_c = peer_daily_df.iloc[di - 1]['Close']
+    if not prev_c:
+        return None
+    return (today_o - prev_c) / prev_c
+
+
+def _peer_current_vs_open_for_hour(peer_daily_df, peer_hourly_df, day, current_hour):
+    """(peer_close_at<=hour - peer_today_open)/peer_today_open for one peer.
+
+    LEAK-FREE: peer today open (9:30) + peer's last bar at or before `current_hour`
+    today (no future bars). Returns None if unavailable.
+    """
+    if peer_daily_df is None or day not in peer_daily_df.index:
+        return None
+    peer_open = peer_daily_df.loc[day]['Open']
+    if not peer_open or peer_hourly_df is None:
+        return None
+    day_start = pd.Timestamp(day).tz_localize('America/New_York').replace(hour=9, minute=0)
+    hour_end = pd.Timestamp(day).tz_localize('America/New_York').replace(hour=current_hour, minute=59)
+    bars = peer_hourly_df[(peer_hourly_df.index >= day_start) & (peer_hourly_df.index <= hour_end)]
+    if len(bars) == 0:
+        return None
+    peer_close_now = bars['Close'].iloc[-1]
+    return (peer_close_now - peer_open) / peer_open
+
+
+def _vixy_ctx_for_day(vixy_daily_df, day):
+    """{'vix_proxy_relative', 'vixy_gap'} from VIXY daily bars on `day`.
+
+    LEAK-FREE: prev_close + the 20 closes before it are completed bars; VIXY today
+    open is the 9:30 open. Neutral defaults when VIXY history is short/absent
+    (e.g. pre-2011 rows). MATCHES ml/server/v6/features.py:_v7_vix_features.
+    """
+    default = {'vix_proxy_relative': 1.0, 'vixy_gap': 0.0}
+    if vixy_daily_df is None or day not in vixy_daily_df.index:
+        return default
+    dates = list(vixy_daily_df.index)
+    di = dates.index(day)
+    if di < 21:  # need today + prev_close + 20 closes before it
+        return default
+    today_o = vixy_daily_df.iloc[di]['Open']
+    prev_c = vixy_daily_df.iloc[di - 1]['Close']
+    prev_20 = vixy_daily_df.iloc[di - 21:di - 1]['Close'].tolist()  # 20 closes ending day-before-yesterday
+    mean_20 = float(np.mean(prev_20)) if prev_20 else 0.0
+    rel = (prev_c / mean_20) if mean_20 else 1.0
+    gap = ((today_o - prev_c) / prev_c) if prev_c else 0.0
+    return {'vix_proxy_relative': float(rel), 'vixy_gap': float(gap)}
+
+
+def create_time_split_samples(ticker, daily_df, hourly_df, start_date, end_date,
+                              peers=None, vixy_daily_df=None):
+    """Create samples split by time of day
+
+    # [ml-engineer 2026-06-14] EXPERIMENT: peers = {sym: (daily_df, hourly_df)} for
+    # the OTHER two tickers; vixy_daily_df = VIXY daily bars. Used to build the 5
+    # V7 candidate columns with formulas IDENTICAL to the serving builder.
+    """
+    peers = peers or {}
     start = pd.to_datetime(start_date).date()
     end = pd.to_datetime(end_date).date()
 
@@ -261,6 +370,12 @@ def create_time_split_samples(ticker, daily_df, hourly_df, start_date, end_date)
         price_11am = get_price_at_hour(hourly_df, day, 11)
         target_above_11am = 1 if (price_11am and today_close > price_11am) else 0
 
+        # Peer overnight gaps (hour-invariant) + VIXY regime (hour-invariant).
+        peer_gaps = [g for g in (_peer_gap_for_day(pdf, day) for pdf, _ in peers.values())
+                     if g is not None]
+        peer_gap_mean = float(np.mean(peer_gaps)) if peer_gaps else 0.0
+        vixy_ctx = _vixy_ctx_for_day(vixy_daily_df, day)
+
         day_start = pd.Timestamp(day).tz_localize('America/New_York').replace(hour=9, minute=0)
         day_end = pd.Timestamp(day).tz_localize('America/New_York').replace(hour=16, minute=30)
         day_bars = hourly_df[(hourly_df.index >= day_start) & (hourly_df.index <= day_end)]
@@ -272,8 +387,20 @@ def create_time_split_samples(ticker, daily_df, hourly_df, start_date, end_date)
             bars_so_far = day_bars.iloc[:j]
             current_hour = bars_so_far.iloc[-1].name.hour
 
+            # Peer intraday drive at THIS decision hour (no future bars).
+            peer_cvo = [v for v in
+                        (_peer_current_vs_open_for_hour(pdf, phf, day, current_hour)
+                         for pdf, phf in peers.values())
+                        if v is not None]
+            peer_ctx = {
+                'gap_mean': peer_gap_mean,
+                'current_vs_open_mean': float(np.mean(peer_cvo)) if peer_cvo else 0.0,
+            }
+
             p11 = price_11am if current_hour >= 11 else None
-            features = create_features(bars_so_far, today_open, prev_day, prev_prev_day, daily_df, day_idx, p11)
+            features = create_features(bars_so_far, today_open, prev_day, prev_prev_day,
+                                       daily_df, day_idx, p11,
+                                       peer_ctx=peer_ctx, vixy_ctx=vixy_ctx)
             features['target_bullish'] = target_bullish
             features['target_above_11am'] = target_above_11am
 
@@ -314,24 +441,46 @@ def train_ensemble(X_train, y_train, X_test, y_test, name):
     return {n: r['model'] for n, r in results.items()}, weights, ensemble_acc
 
 
-def optimize_ticker(ticker):
+def optimize_ticker(ticker, all_daily=None, all_hourly=None, vixy_daily_df=None):
     """Create time-split optimized models
 
     Uses centralized training periods from config.py:
     - Train: 2000-2024
     - Test: 2025
+
+    # [ml-engineer 2026-06-14] EXPERIMENT: all_daily/all_hourly = {sym: df} for the
+    # 3 tickers (so peers are reused, not refetched); vixy_daily_df = VIXY daily.
+    # When None, falls back to fetching the target ticker only (V7 features then
+    # default to neutral — equivalent to baseline V6; used for non-experiment runs).
     """
     print(f"\n{'='*70}")
     print(f"  TIME-SPLIT OPTIMIZATION: {ticker}")
     print(f"{'='*70}")
 
-    daily_df = fetch_daily_data(ticker, TRAIN_START, TEST_END)
-    hourly_df = fetch_hourly_data(ticker, TRAIN_START, TEST_END)
+    all_daily = all_daily or {}
+    all_hourly = all_hourly or {}
+
+    daily_df = all_daily.get(ticker)
+    hourly_df = all_hourly.get(ticker)
+    if daily_df is None:
+        daily_df = fetch_daily_data(ticker, TRAIN_START, TEST_END)
+    if hourly_df is None:
+        hourly_df = fetch_hourly_data(ticker, TRAIN_START, TEST_END)
+
+    # Peers = the OTHER two tickers (daily_df, hourly_df) for cross-asset features.
+    peers = {sym: (all_daily[sym], all_hourly[sym])
+             for sym in all_daily
+             if sym != ticker and sym in all_hourly}
 
     # Create time-split samples
-    print(f"  Creating time-split samples...")
-    train_early, train_late = create_time_split_samples(ticker, daily_df, hourly_df, TRAIN_START, TRAIN_END)
-    test_early, test_late = create_time_split_samples(ticker, daily_df, hourly_df, TEST_START, TEST_END)
+    print(f"  Creating time-split samples (peers={sorted(peers.keys())}, "
+          f"vixy={'yes' if vixy_daily_df is not None else 'no'})...")
+    train_early, train_late = create_time_split_samples(
+        ticker, daily_df, hourly_df, TRAIN_START, TRAIN_END,
+        peers=peers, vixy_daily_df=vixy_daily_df)
+    test_early, test_late = create_time_split_samples(
+        ticker, daily_df, hourly_df, TEST_START, TEST_END,
+        peers=peers, vixy_daily_df=vixy_daily_df)
 
     print(f"    Early Train: {len(train_early)}, Test: {len(test_early)}")
     print(f"    Late Train: {len(train_late)}, Test: {len(test_late)}")
@@ -429,9 +578,27 @@ def main():
     print("  - Late model (1-4 PM): Trend continuation, closing bias")
     print()
 
+    # [ml-engineer 2026-06-14] EXPERIMENT: V7_TICKERS env selects which tickers to
+    # train (e.g. "SPY" for stage-1 validate-or-kill). Peers + VIXY are ALWAYS
+    # fetched for all 3 tickers so cross-asset features are populated regardless.
+    targets = [t.strip().upper() for t in os.environ.get('V7_TICKERS', 'SPY,QQQ,IWM').split(',') if t.strip()]
+    print(f"  Training targets: {targets}")
+
+    all_daily, all_hourly = {}, {}
+    for sym in ['SPY', 'QQQ', 'IWM']:
+        print(f"  Pre-fetching {sym} daily+hourly (target+peer)...")
+        all_daily[sym] = fetch_daily_data(sym, TRAIN_START, TEST_END)
+        all_hourly[sym] = fetch_hourly_data(sym, TRAIN_START, TEST_END)
+
+    print("  Pre-fetching VIXY daily (vol-regime proxy)...")
+    vixy_daily_df = fetch_daily_data('VIXY', TRAIN_START, TEST_END)
+    print(f"    VIXY daily bars: {len(vixy_daily_df)}")
+
     results = {}
-    for ticker in ['SPY', 'QQQ', 'IWM']:
-        results[ticker] = optimize_ticker(ticker)
+    for ticker in targets:
+        results[ticker] = optimize_ticker(ticker, all_daily=all_daily,
+                                          all_hourly=all_hourly,
+                                          vixy_daily_df=vixy_daily_df)
 
     print("\n" + "="*70)
     print("  FINAL RESULTS")
