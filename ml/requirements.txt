@@ -11,7 +11,10 @@ numpy==1.26.4
 scipy==1.17.1
 scikit-learn==1.9.0
 xgboost==3.2.0
-catboost==1.2.10
+# [backend 2026-06-14] catboost removed — only the gate-rejected swing_v6_1/3d/1d
+# models embed it, and its plotly/matplotlib baggage (~185MB) bloated the Render
+# build (status-100 failures) and the 512MB runtime. The loader now serves
+# intraday_v6 + catboost-free swing_v6 only.
 lightgbm==4.6.0
 joblib==1.5.3
 gunicorn==21.2.0

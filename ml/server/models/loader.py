@@ -47,21 +47,22 @@ def load_all_models():
         else:
             print(f"  - {ticker} V6 model not found")
 
-    # Load V6.1 SWING models (multi-day predictions) - upgraded with CatBoost, VIX, cross-asset
-    print("\nLoading V6.1 SWING models...")
+    # [backend 2026-06-14] Serve SWING v6 ONLY (catboost-free: ExtraTrees/XGB/LGBM/LogReg).
+    # swing_v6_1, swing_3d, and swing_1d all embed CatBoost, which we dropped from
+    # requirements to fit the Render build + 512MB runtime. All swing models are
+    # gate-rejected/unverified anyway (MANIFEST.json), so this loses no published number;
+    # the 1d/3d horizons are skipped and the swing block emits null -> UI renders n/a
+    # (council fix D4). NOTE: loads swing_v6 directly (the old code tried swing_v6_1 first
+    # and did NOT fall back on load failure, so without this change dropping catboost
+    # would lose ALL swing).
+    print("\nLoading SWING v6 models (catboost-free)...")
     for ticker in SUPPORTED_TICKERS:
-        # Try V6.1 first (upgraded), fall back to V6
-        swing_path = os.path.join(MODELS_DIR, f'{ticker.lower()}_swing_v6_1.pkl')
-        version = 'v6.1'
-        if not os.path.exists(swing_path):
-            swing_path = os.path.join(MODELS_DIR, f'{ticker.lower()}_swing_v6.pkl')
-            version = 'v6'
-
+        swing_path = os.path.join(MODELS_DIR, f'{ticker.lower()}_swing_v6.pkl')
         if os.path.exists(swing_path):
             try:
                 with open(swing_path, 'rb') as f:
                     store.swing_v6_models[ticker] = pickle.load(f)
-                print(f"  ✓ {ticker} SWING {version} model loaded")
+                print(f"  ✓ {ticker} SWING v6 model loaded")
                 manifest_line = manifest_reader.metrics_line(manifest, os.path.basename(swing_path))
                 if manifest_line:
                     print(f"      {manifest_line}")
@@ -74,35 +75,9 @@ def load_all_models():
         else:
             print(f"  - {ticker} SWING model not found")
 
-    # Load 3-Day SWING models
-    print("\nLoading 3-Day SWING models...")
-    for ticker in SUPPORTED_TICKERS:
-        swing_3d_path = os.path.join(MODELS_DIR, f'{ticker.lower()}_swing_3d.pkl')
-        if os.path.exists(swing_3d_path):
-            try:
-                with open(swing_3d_path, 'rb') as f:
-                    store.swing_3d_models[ticker] = pickle.load(f)
-                acc_3d = store.swing_3d_models[ticker].get('acc_3d', 0)
-                print(f"  ✓ {ticker} 3-Day model loaded: {acc_3d:.1%}")
-            except Exception as e:
-                print(f"  ✗ {ticker} 3-Day model failed to load: {e}")
-        else:
-            print(f"  - {ticker} 3-Day model not found")
-
-    # Load 1-Day SWING models
-    print("\nLoading 1-Day SWING models...")
-    for ticker in SUPPORTED_TICKERS:
-        swing_1d_path = os.path.join(MODELS_DIR, f'{ticker.lower()}_swing_1d.pkl')
-        if os.path.exists(swing_1d_path):
-            try:
-                with open(swing_1d_path, 'rb') as f:
-                    store.swing_1d_models[ticker] = pickle.load(f)
-                acc_1d = store.swing_1d_models[ticker].get('acc_1d', 0)
-                print(f"  ✓ {ticker} 1-Day model loaded: {acc_1d:.1%}")
-            except Exception as e:
-                print(f"  ✗ {ticker} 1-Day model failed to load: {e}")
-        else:
-            print(f"  - {ticker} 1-Day model not found")
+    # 3-Day and 1-Day SWING models intentionally NOT loaded — they embed CatBoost
+    # (dropped from requirements). swing_3d_models / swing_1d_models stay empty;
+    # analysis.py emits null for the 1d/3d horizons and the UI renders n/a.
 
     # Load legacy models (for backwards compatibility)
     _load_legacy_models()
