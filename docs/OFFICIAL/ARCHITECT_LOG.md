@@ -4,6 +4,42 @@ This file tracks all architect loop runs, their findings, and produced artifacts
 
 ---
 
+## 2026-06-14 – Council Fix R13: Live Prediction Ledger (database seat)
+
+### Goal
+Turn live ML serving into a provable, accumulating track record. Predictions were
+served (Render) but never recorded — no win-rate claim was provable. This adds a
+time-stamped ledger of EXTREME-BUCKET signals logged at generation and resolved at close.
+
+### Shared-contract change (`predictions` table)
+- Extended the existing `Prediction` model (NOT a new table — the table was empty/unused,
+  legacy columns + repository methods preserved). Added NULLABLE ledger columns:
+  `source`, `session`, `trading_day`, `probability`, `bucket`, `reference_price`,
+  `model_sha256`, `resolved_price`, `correct`, `generated_at`, `resolved_at`.
+- Idempotency: PARTIAL unique index `predictions_ledger_uq (ticker, session, trading_day) WHERE source='live'`.
+- Dual-artifact: `prisma/schema.prisma` + `supabase/migrations/003_prediction_ledger.sql` (forward + rollback).
+
+### Leakage discipline
+- Generation write (`logLedgerSignal`) NEVER writes an outcome.
+- Outcome write (`resolveLedgerOutcome`) NEVER touches prediction fields. Backfilled from
+  Polygon daily close vs `reference_price` after close, in a separate route.
+
+### Routes
+- `app/api/v2/predictions/log` — log extreme-bucket signals at generation (cron, market hours).
+- `app/api/v2/predictions/backfill` — resolve outcomes after close (cron, 21:15 UTC).
+- `app/api/v2/predictions/winrate` — rolling LIVE win rate (overall/ticker/session, N + date range).
+
+### Verified
+- `npx prisma validate` valid; `npx prisma generate` OK; `npm run build` passes (3 routes compile).
+- `npm test` 53/53 pass (16 new ledger filter/mapping/resolution tests).
+- Production DB unreachable from build sandbox (direct host IPv6-only); ships
+  `scripts/ledger_db_check.mjs` for the user to run the read-only check + single test row.
+
+### Status
+NOT merged, NOT deployed, crons NOT active. Gated on user sign-off. Branch: `feat/live-prediction-ledger`.
+
+---
+
 ## 2026-01-03 18:52 – Run #1
 
 ### Analyzed
