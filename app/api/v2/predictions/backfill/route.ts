@@ -83,10 +83,20 @@ async function handle() {
   })
 }
 
-export async function GET() {
-  return handle()
+// [database 2026-06-14] Cron auth guard (see log/route.ts). Write route — only the
+// scheduler may trigger it; Vercel cron auto-sends Bearer ${CRON_SECRET}.
+function requireCron(request: Request): NextResponse | null {
+  const secret = process.env.CRON_SECRET
+  if (secret && request.headers.get('authorization') !== `Bearer ${secret}`) {
+    return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
+  }
+  return null
 }
 
-export async function POST() {
-  return handle()
+export async function GET(request: Request) {
+  return requireCron(request) ?? handle()
+}
+
+export async function POST(request: Request) {
+  return requireCron(request) ?? handle()
 }
