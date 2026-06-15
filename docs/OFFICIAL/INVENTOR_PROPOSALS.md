@@ -2,6 +2,9 @@
 
 **Run 1: 2026-06-13.** Research output from the `inventor` council seat. Aimed at the mission: >80% extreme-bucket accuracy (prob ≥0.75/≤0.25), measured honestly out-of-sample. Every item is leakage-pre-checked and parity-flagged. **Proposals only — nothing here trains or ships. Every adopted item routes through `ml-engineer`'s leakage gate + purged walk-forward before promotion.**
 
+> ### ⛔ RESULT — Top bet (M1-core 4 features): TESTED → KILLED (2026-06-14)
+> `ml-engineer` ran the kill-fast experiment on branch `experiment/intraday-v7-4features` (parity proven; honest gate harness `ml/experiments/v7_gate.py` reproduces the MANIFEST baseline to the digit). Adding `range_expansion`, `peer_gap_mean`, `peer_current_vs_open_mean`, `vix_proxy_relative` to SPY intraday **lowered** extreme-bucket accuracy (early 0.882→0.873, late 0.935→0.925); the grown high-confidence population traded at 67%/0% — net dilution. The cross-asset/vol signal is already priced into the existing 29 features on SPY (the liquid leader). KILL per the pre-registered trigger; QQQ/IWM skipped. Production untouched, nothing merged. **Do not re-run the 4-feature cross-asset bet.** Remaining untested bets: M2 (regime-gating — backtest-only, no retrain, cheapest next), M3 (magnitude-conditional target), M5 (minute microstructure).
+
 ## Baseline to beat (MANIFEST.json, 2026-01-01..06-10 holdout)
 - Intraday early extreme acc: SPY 0.882 / QQQ 0.897 / IWM 0.864 (pop 51–68 days)
 - Intraday late extreme acc: SPY 0.935 / QQQ 0.923 / IWM 0.930 (pop 92–104 days)
