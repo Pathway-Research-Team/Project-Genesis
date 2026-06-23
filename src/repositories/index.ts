@@ -21,3 +21,16 @@ export type {
   FvgDetectionFilters,
   FvgWinRateStats
 } from './fvgDetectionRepository'
+
+export { researchUsersRepo, ResearchUsersRepository } from './researchUsersRepository'
+export type {
+  ResearchUserUpsertInput,
+  ResearchUserIdentity
+} from './researchUsersRepository'
+
+export { researchJobsRepo, ResearchJobsRepository } from './researchJobsRepository'
+export type {
+  ResearchJobCreateInput,
+  ResearchJobCreated,
+  ResearchJobSummary
+} from './researchJobsRepository'

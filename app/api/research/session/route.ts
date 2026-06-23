@@ -1,0 +1,64 @@
+import { NextResponse } from 'next/server'
+import { researchUsersRepo } from '@/repositories'
+
+export const dynamic = 'force-dynamic'
+export const runtime = 'nodejs'
+
+// Display-name cap. The name is cosmetic (non-unique, editable); the cookie-bound
+// userId is the real principal that namespaces every job/finding.
+const MAX_NAME_CHARS = 80
+
+// rd_uid cookie: 30-day rolling identity. Phase 0 stores the RAW UUID — HttpOnly
+// already blocks JS reads and UUIDv4s are not enumerable, so a raw id is safe enough
+// for intake-only (no compute behind it to abuse). P1: HMAC-sign the id with a server
+// secret so a stolen/forged cookie can't impersonate a principal before the worker lands.
+const COOKIE_NAME = 'rd_uid'
+const COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24 * 30 // 30 days
+
+function jsonResponse(body: unknown, status = 200) {
+  return NextResponse.json(body, { status })
+}
+
+/**
+ * POST /api/research/session
+ * Onboarding "what should we call you?" -> mint a server-trusted research user.
+ *
+ * Request:  { displayName: string }
+ * Response: { userId: string, displayName: string }  (sets HttpOnly rd_uid cookie)
+ *           400 on empty/over-long name.
+ */
+export async function POST(request: Request) {
+  let body: unknown
+  try {
+    body = await request.json()
+  } catch {
+    return jsonResponse({ error: 'Invalid JSON body' }, 400)
+  }
+
+  const rawName = (body as { displayName?: unknown })?.displayName
+  if (typeof rawName !== 'string') {
+    return jsonResponse({ error: 'displayName is required' }, 400)
+  }
+
+  const displayName = rawName.trim()
+  if (!displayName) {
+    return jsonResponse({ error: 'displayName must not be empty' }, 400)
+  }
+  if (displayName.length > MAX_NAME_CHARS) {
+    return jsonResponse({ error: `displayName must be <= ${MAX_NAME_CHARS} characters` }, 400)
+  }
+
+  const user = await researchUsersRepo.upsertUser({ displayName })
+
+  const response = jsonResponse({ userId: user.id, displayName: user.displayName })
+  response.cookies.set({
+    name: COOKIE_NAME,
+    value: user.id,
+    httpOnly: true,
+    secure: true,
+    sameSite: 'lax',
+    path: '/',
+    maxAge: COOKIE_MAX_AGE_SECONDS,
+  })
+  return response
+}

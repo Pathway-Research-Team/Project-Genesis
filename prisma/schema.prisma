@@ -256,3 +256,44 @@ model FvgDetection {
   @@index([detectedAt(sort: Desc)])
   @@map("fvg_detections")
 }
+
+// Research Desk — Phase 0 DATA LAYER (intake-only).
+// Two durable tables backing the user-facing research desk: identity (research_users)
+// and the intake job queue (research_jobs). Phase 0 writes ONLY status='QUEUED' job
+// rows with a static intake `plan`; NO verdict/number/outcome is ever written here —
+// that is Phase 1+ (research_progress / research_findings), deliberately NOT built yet.
+// Mirrors the ledger discipline (predictionsRepository): generation-time writes carry no
+// outcome. Supabase is the source of truth; see supabase/migrations/006_research_desk.sql.
+//
+// [database 2026-06-23] Add ResearchUser + ResearchJob for the research-desk Phase 0 intake.
+// Reason: the UI needs a server-trusted userId + a durable QUEUED job row to stop the facade.
+// Revisit: when Phase 1 adds research_progress / research_findings + the worker callback.
+model ResearchUser {
+  id          String   @id @default(uuid()) @db.Uuid
+  displayName String   @map("display_name") @db.VarChar(120)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  lastSeenAt  DateTime @default(now()) @updatedAt @map("last_seen_at") @db.Timestamptz(6)
+
+  jobs ResearchJob[]
+
+  @@map("research_users")
+}
+
+// A research intake job. Phase 0 only ever creates rows with status='QUEUED' and a static
+// `plan` (the intake plan text); RUNNING/DONE/ERROR are reserved for the Phase 3+ worker.
+// `question` and `plan` are free text (@db.Text). Indexed on (userId, createdAt) for the
+// per-user thread / findings list (newest-first).
+model ResearchJob {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  question  String   @db.Text
+  status    String   @default("QUEUED") @db.VarChar(16) // QUEUED | RUNNING | DONE | ERROR (Phase 0 writes only QUEUED)
+  plan      String?  @db.Text // static intake plan text
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user ResearchUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@map("research_jobs")
+}
