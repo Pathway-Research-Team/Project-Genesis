@@ -6,9 +6,10 @@ import type { Verdict } from '@/types/research'
  * ResearchRail — collapsible left rail. Lists this user's prior threads (newest first) from
  * GET /api/research/findings (userId resolved server-side from the rd_uid cookie, never the query).
  *
- * HONESTY LAW: rail pills show only the verdict KIND, never a number. In Phase 0 every finding is
- * INTAKE, so every pill reads NOT YET TESTED. The pill helper deliberately accepts only `kind`
- * (not a claim) so a number cannot be lifted into the rail.
+ * HONESTY LAW: rail pills show only the verdict KIND, never a number. A resolved job surfaces its
+ * real kind (KILL/WATCHLIST/SURVIVOR); an unresolved one reads NOT YET TESTED (INTAKE). The pill
+ * helper + RailEntry deliberately accept only `kind` (not a claim) so a number cannot be lifted
+ * into the rail — the sole number-render path stays <VerdictCard>.
  */
 
 function KindPill({ kind }: { kind: Verdict['kind'] }) {
@@ -104,7 +105,7 @@ export default function ResearchRail({
               <li key={entry.jobId}>
                 <div className="rounded-md px-2.5 py-2 hover:bg-white/[0.03]">
                   <p className="truncate text-[13px] leading-snug text-zinc-300">
-                    {entry.question}
+                    {entry.question || 'Resolved finding'}
                   </p>
                   <div className="mt-1.5 flex items-center justify-between gap-2">
                     <KindPill kind={entry.kind} />

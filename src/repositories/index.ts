@@ -34,3 +34,21 @@ export type {
   ResearchJobCreated,
   ResearchJobSummary
 } from './researchJobsRepository'
+
+export {
+  researchLifecycleRepo,
+  ResearchLifecycleRepository
+} from './researchLifecycleRepository'
+export type {
+  ResearchStage,
+  ResearchJobStatus,
+  AppendProgressInput,
+  ProgressRow,
+  ResolvedVerdictKind,
+  AuditVerdict,
+  UpsertFindingInput,
+  Finding,
+  IntakeVerdictRow,
+  ResolvedVerdictRow,
+  UserVerdictRow
+} from './researchLifecycleRepository'

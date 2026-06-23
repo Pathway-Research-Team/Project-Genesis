@@ -92,9 +92,12 @@ export default function VerdictCard({ verdict }: { verdict: Verdict }) {
   }
 
   // ---- Resolved arm (Phase 1): number FUSED to the verdict pill + eval window + stamp. ----
+  // Renders ONE line per §2.3, e.g.:
+  //   SURVIVOR · net win 74% · CI [61,84] · leakage-clean · eval 2021-01→2025-12 · audit #a3f1
+  // The number is fused to its verdict pill here and NOWHERE else — this is the sole number path.
   const accent = VERDICT_ACCENT[verdict.kind]
   const label = VERDICT_LABEL[verdict.kind]
-  const ci = claim.ci ? ` · CI [${claim.ci[0]}, ${claim.ci[1]}]` : ''
+  const ci = claim.ci ? ` · CI [${claim.ci[0]},${claim.ci[1]}]` : ''
 
   return (
     <article className={`rounded-lg border bg-white/[0.02] p-4 ${accent}`}>
@@ -112,7 +115,7 @@ export default function VerdictCard({ verdict }: { verdict: Verdict }) {
         <span className="text-zinc-500">·</span>
         <span className="text-zinc-400">eval {verdict.evalWindow}</span>
         <span className="text-zinc-500">·</span>
-        <span className="text-zinc-600">audit {verdict.auditId.slice(0, 8)}</span>
+        <span className="text-zinc-600">audit #{verdict.auditId.slice(0, 4)}</span>
       </div>
       <p className="mt-2 font-mono text-[11px] text-zinc-600">
         stamped {formatTimestamp(claim.auditStampedAt)}

@@ -59,6 +59,11 @@ model Feature {
 // [database 2026-06-14] Extend Prediction into the live ML track-record ledger (R13).
 // Reason: predictions were served live but never recorded, so no win-rate claim is provable.
 // Revisit: stable; revisit if we ever log non-extreme buckets or multi-leg outcomes.
+//
+// [database 2026-06-16] Add resolution_status for the DEFECT C split-basis fence (R13.1).
+// Reason: raw reference vs adjusted close across a split silently flips the outcome sign; we now
+//   fail closed (status='split_skip', correct left NULL) instead of writing a corrupted label.
+// Revisit: drop the fence if the serving side ever stores adjusted reference prices.
 model Prediction {
   id                 String   @id @default(uuid()) @db.Uuid
   ticker             String   @db.VarChar(10)
@@ -84,10 +89,21 @@ model Prediction {
   modelSha256    String?   @map("model_sha256") @db.VarChar(64) // serving model provenance from /models
 
   // Outcome (BACKFILLED after close — never written in the same row as generation).
-  resolvedPrice Decimal?  @map("resolved_price") @db.Decimal(12, 4) // realized close used to resolve
-  correct       Boolean? // direction realized vs predicted
-  generatedAt   DateTime? @map("generated_at") @db.Timestamptz(6) // when the signal was logged
-  resolvedAt    DateTime? @map("resolved_at") @db.Timestamptz(6) // when the outcome was backfilled
+  resolvedPrice    Decimal?  @map("resolved_price") @db.Decimal(12, 4) // realized close used to resolve
+  correct          Boolean? // direction realized vs predicted
+  generatedAt      DateTime? @map("generated_at") @db.Timestamptz(6) // when the signal was logged
+  resolvedAt       DateTime? @map("resolved_at") @db.Timestamptz(6) // when the outcome was backfilled
+  // DEFECT C fence (R13.1): terminal status of a resolution attempt. NULL = unresolved (eligible for
+  // backfill). 'resolved' = clean outcome written. 'split_skip' = a corporate split fell between the
+  // raw reference date and the adjusted close date, so the bases disagree and the label would be
+  // silently corrupted — we FAIL CLOSED, never writing `correct`, so the row is excluded from win rate.
+  resolutionStatus String?   @map("resolution_status") @db.VarChar(20)
+
+  // DEFECT B fence (R13.1): the ET hour of the poll that produced this row. The hourly log cron may
+  // fire many times per session; we keep the poll CLOSEST to the canonical decision bar the MANIFEST
+  // scores (early=10:00, late=14:00 — promote_models.py DECISION_HOURS) so live and backtest measure
+  // the same decision. Without this the stored row was the FIRST extreme poll of the session.
+  capturedHour Int? @map("captured_hour")
   // -------------------------------------------------------------------------
 
   @@unique([ticker, timeframe, timestamp, modelName])
@@ -292,8 +308,66 @@ model ResearchJob {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  user ResearchUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user     ResearchUser       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  progress ResearchProgress[]
+  finding  ResearchFinding?
 
   @@index([userId, createdAt(sort: Desc)])
   @@map("research_jobs")
+}
+
+// Research Desk — Phase 1 DATA LAYER (job lifecycle: streamed progress + stamped verdict).
+// TWO additive tables backing the SSE stream and the machine-stamped verdict, per
+// docs/OFFICIAL/research_desk/02_ARCHITECTURE.md §3 + 03_FRONTEND_INTEGRATION.md §3 (SSE
+// schema) and §2.3 (the Verdict/Claim type). research_progress is the append-only progress
+// log the worker writes and Vercel SSE-tails; research_findings is the ONE terminal verdict
+// per job. Mirrors the ledger discipline (predictionsRepository): generation-time progress
+// writes carry no number; the only number lives on a finding, fused to its audit stamp.
+// Supabase is the source of truth; see supabase/migrations/007_research_desk_lifecycle.sql.
+//
+// [database 2026-06-23] Add ResearchProgress + ResearchFinding for research-desk Phase 1.
+// Reason: SSE needs a monotonic, resumable progress log and the honesty law needs a finding
+//   whose number CANNOT exist without a machine audit stamp (audit_verdict/audit_stamped_at NOT NULL).
+// Revisit: when the worker (Phase 3) + the audit gate (Phase 4) write these rows live.
+
+// Streamed progress log for a research job (append-only). The BigInt `id` is MONOTONIC and
+// is used as the SSE Last-Event-ID so a dropped stream resumes via "rows after lastSeenId" —
+// hence the (jobId, id) index. `stage` is the SSE lifecycle label; `message` is the worker's
+// short status line. No quantitative claim ever lives here (that is ResearchFinding only).
+model ResearchProgress {
+  id        BigInt   @id @default(autoincrement()) // MONOTONIC — SSE Last-Event-ID for resume/ordering
+  jobId     String   @map("job_id") @db.Uuid
+  stage     String   @db.VarChar(24) // 'queued' | 'leakage_audit' | 'honest_backtest' | 'verdict' | 'error' | 'done'
+  message   String?  @db.Text // worker status line (e.g. "purged walk-forward 2021-2025")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  job ResearchJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@index([jobId, id]) // "stream rows for this job after lastSeenId, in order"
+  @@map("research_progress")
+}
+
+// The terminal MACHINE-STAMPED verdict for a research job — exactly ONE per job (unique job_id).
+// Columns map to the src/types/research.ts resolved-Verdict arm ('KILL'|'WATCHLIST'|'SURVIVOR')
+// + its Claim. THE HONESTY LAW, in the schema: a finding CANNOT exist without an audit stamp —
+// `auditVerdict` and `auditStampedAt` are NOT NULL, so "a number without a stamp" is impossible at
+// the storage layer, not just the UI. These two columns are written ONLY by the CRON_SECRET-guarded
+// worker callback. value/ci are Decimal for exactness; convert to Number at the repo boundary.
+model ResearchFinding {
+  id             String   @id @default(uuid()) @db.Uuid
+  jobId          String   @unique @map("job_id") @db.Uuid // one finding per job
+  kind           String   @db.VarChar(12) // 'KILL' | 'WATCHLIST' | 'SURVIVOR'
+  metric         String   @db.VarChar(64) // Claim.metric, e.g. "net win rate"
+  value          Decimal  @db.Decimal(12, 6) // Claim.value (the number)
+  ciLow          Decimal? @map("ci_low") @db.Decimal(12, 6) // Claim.ci[0], nullable
+  ciHigh         Decimal? @map("ci_high") @db.Decimal(12, 6) // Claim.ci[1], nullable
+  auditVerdict   String   @map("audit_verdict") @db.VarChar(16) // 'leakage_clean' | 'leakage_found' — NOT NULL (the stamp)
+  auditStampedAt DateTime @map("audit_stamped_at") @db.Timestamptz(6) // NOT NULL (the stamp) — proves the worker computed it
+  auditId        String   @map("audit_id") @db.VarChar(64)
+  evalWindow     String   @map("eval_window") @db.VarChar(64) // e.g. "2021-01->2025-12"
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  job ResearchJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@map("research_findings")
 }
