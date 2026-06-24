@@ -52,3 +52,8 @@ __pycache__/
 # ML training staging output — only gate-promoted models in ml/v6_models/ are committed
 ml/models/*intraday_v6.pkl
 ml/models/*swing*.pkl
+
+# research-lab: transient intake working files only. The AUDITED result memos under
+# research-lab/{killed,survivors,watchlist,reports}/ + findings.md ARE version-controlled
+# (the shared, decentralized body of tested research). Per-question intake scratch is not.
+research-lab/active-tests/
