@@ -48,14 +48,21 @@ export interface RailEntry {
   createdAt: string
 }
 
+/** The two top-level views: the per-user chat thread, and the team-wide Library of prior research. */
+export type RailView = 'research' | 'library'
+
 export default function ResearchRail({
   entries,
   collapsed,
+  view,
+  onViewChange,
   onNewResearch,
   onToggle,
 }: {
   entries: RailEntry[]
   collapsed: boolean
+  view: RailView
+  onViewChange: (view: RailView) => void
   onNewResearch: () => void
   onToggle: () => void
 }) {
@@ -94,31 +101,61 @@ export default function ResearchRail({
         </button>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
-        {entries.length === 0 ? (
-          <p className="px-2 py-3 text-[12px] leading-relaxed text-zinc-600">
-            No research yet. Your questions will appear here as intake.
-          </p>
-        ) : (
-          <ul className="flex flex-col gap-1">
-            {entries.map((entry) => (
-              <li key={entry.jobId}>
-                <div className="rounded-md px-2.5 py-2 hover:bg-white/[0.03]">
-                  <p className="truncate text-[13px] leading-snug text-zinc-300">
-                    {entry.question || 'Resolved finding'}
-                  </p>
-                  <div className="mt-1.5 flex items-center justify-between gap-2">
-                    <KindPill kind={entry.kind} />
-                    <span className="font-mono text-[10px] text-zinc-600">
-                      {entry.createdAt.slice(0, 10)}
-                    </span>
+      {/* Two-item view nav: per-user chat thread vs. the team-wide Library of prior research. */}
+      <nav className="flex items-center gap-1 border-b border-white/10 px-2 py-2">
+        {(['research', 'library'] as const).map((v) => (
+          <button
+            key={v}
+            type="button"
+            onClick={() => onViewChange(v)}
+            aria-current={view === v ? 'page' : undefined}
+            className={`flex-1 rounded px-2.5 py-1.5 font-mono text-[11px] uppercase tracking-[0.12em] transition ${
+              view === v
+                ? 'border border-white/20 bg-white/[0.04] text-white'
+                : 'border border-transparent text-zinc-500 hover:text-zinc-300'
+            }`}
+          >
+            {v === 'research' ? 'Research' : 'Library'}
+          </button>
+        ))}
+      </nav>
+
+      {/* The thread list belongs to the Research view; the Library view manages its own column. */}
+      {view === 'research' && (
+        <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
+          {entries.length === 0 ? (
+            <p className="px-2 py-3 text-[12px] leading-relaxed text-zinc-600">
+              No research yet. Your questions will appear here as intake.
+            </p>
+          ) : (
+            <ul className="flex flex-col gap-1">
+              {entries.map((entry) => (
+                <li key={entry.jobId}>
+                  <div className="rounded-md px-2.5 py-2 hover:bg-white/[0.03]">
+                    <p className="truncate text-[13px] leading-snug text-zinc-300">
+                      {entry.question || 'Resolved finding'}
+                    </p>
+                    <div className="mt-1.5 flex items-center justify-between gap-2">
+                      <KindPill kind={entry.kind} />
+                      <span className="font-mono text-[10px] text-zinc-600">
+                        {entry.createdAt.slice(0, 10)}
+                      </span>
+                    </div>
                   </div>
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
+      {view === 'library' && (
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+          <p className="text-[12px] leading-relaxed text-zinc-600">
+            Team-wide prior research. Browse what's been tested in the main column.
+          </p>
+        </div>
+      )}
     </aside>
   )
 }

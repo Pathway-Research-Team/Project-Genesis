@@ -2,9 +2,10 @@
 
 import { useState } from 'react'
 import type { Verdict } from '@/types/research'
-import ResearchRail, { type RailEntry } from './ResearchRail'
+import ResearchRail, { type RailEntry, type RailView } from './ResearchRail'
 import ChatThread, { type ThreadMessage } from './ChatThread'
 import Composer from './Composer'
+import Library from './Library'
 
 /**
  * ResearchApp — the two-pane shell (collapsible rail + main column + bottom-pinned composer).
@@ -28,6 +29,8 @@ export default function ResearchApp({
   const [messages, setMessages] = useState<ThreadMessage[]>([])
   const [railEntries, setRailEntries] = useState<RailEntry[]>(initialFindings)
   const [collapsed, setCollapsed] = useState(false)
+  // Which top-level view is showing: the per-user chat thread, or the team-wide Library.
+  const [view, setView] = useState<RailView>('research')
 
   function handleSubmitted(question: string, verdict: Verdict) {
     // Append the user's question + the job (INTAKE) message to the thread.
@@ -53,6 +56,7 @@ export default function ResearchApp({
 
   function handleNewResearch() {
     setMessages([])
+    setView('research')
   }
 
   return (
@@ -60,6 +64,8 @@ export default function ResearchApp({
       <ResearchRail
         entries={railEntries}
         collapsed={collapsed}
+        view={view}
+        onViewChange={setView}
         onNewResearch={handleNewResearch}
         onToggle={() => setCollapsed((c) => !c)}
       />
@@ -70,16 +76,25 @@ export default function ResearchApp({
             <p className="font-mono text-[10px] uppercase tracking-[0.24em] text-zinc-600">
               Research Desk
             </p>
-            <p className="text-sm text-zinc-300">Intake</p>
+            <p className="text-sm text-zinc-300">{view === 'library' ? 'Library' : 'Intake'}</p>
           </div>
           <span className="font-mono text-[11px] text-zinc-500">{displayName}</span>
         </header>
 
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          <ChatThread messages={messages} />
-        </div>
-
-        <Composer onSubmitted={handleSubmitted} />
+        {view === 'library' ? (
+          // Team-wide prior research. The Library owns its own scroll + fetch; no composer here.
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <Library />
+          </div>
+        ) : (
+          // The existing chat flow is fully intact: thread + bottom-pinned composer.
+          <>
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              <ChatThread messages={messages} />
+            </div>
+            <Composer onSubmitted={handleSubmitted} />
+          </>
+        )}
       </div>
     </div>
   )

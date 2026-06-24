@@ -371,3 +371,63 @@ model ResearchFinding {
 
   @@map("research_findings")
 }
+
+// Research Desk — SHARED CATALOG (team-wide "what's been tested", strategy-level).
+// A single browsable store the desk reads in the UI Library AND the worker checks to
+// REUSE a known result instead of re-running a test. It holds TWO kinds of entries,
+// distinguished by `source` — and the honesty law governs the split:
+//
+//   source='machine'        — produced by the worker; carries the REAL audit stamp
+//                             (auditVerdict + auditStampedAt NOT NULL at the repo
+//                             boundary). `fingerprint` == the harness fingerprint
+//                             (== the finding's auditId). This is a machine verdict.
+//   source='human_audited'  — seeded from the operator's committed memos under
+//                             research-lab/{killed,survivors,watchlist}/. REFERENCE
+//                             KNOWLEDGE, never a machine verdict: auditVerdict /
+//                             auditStampedAt MUST be NULL, archetype='human_audited',
+//                             fingerprint='human:<slug>'. The UI renders these
+//                             distinctly so a human memo is never mistaken for a
+//                             worker-stamped result.
+//
+// Unlike ResearchFinding (one stamped verdict per JOB, audit columns NOT NULL), the
+// catalog's audit columns are NULLABLE precisely so human memos can live here without
+// a machine stamp — the repository's upsert enforces the rule in code: a 'machine'
+// source REQUIRES the stamp (throws if missing), a 'human_audited' source forbids it
+// (stamp forced NULL). value/ci are Decimal for exactness; convert to Number at the
+// repo boundary. Supabase is the source of truth; see
+// supabase/migrations/008_research_catalog.sql.
+//
+// [database 2026-06-23] Add ResearchCatalog: team-wide shared "what's been tested" store.
+// Reason: the desk needs a browsable strategy-level catalog AND the worker needs to reuse
+//   known results; human memos must be reference-only (NULL stamp), never machine verdicts.
+// Revisit: when the worker writes 'machine' rows on every resolved harness fingerprint.
+model ResearchCatalog {
+  id          String @id @default(uuid()) @db.Uuid
+  fingerprint String @unique @db.VarChar(80) // machine: harness fingerprint (== auditId); human: 'human:<slug>'
+  source      String @db.VarChar(16) // 'machine' | 'human_audited'
+  archetype   String @db.VarChar(64) // machine: archetype key; human: 'human_audited'
+  title       String @db.Text
+  kind        String @db.VarChar(16) // KILL | WATCHLIST | SURVIVOR | RETRACTED
+
+  metric String?  @db.VarChar(96) // nullable
+  value  Decimal? @db.Decimal(12, 6) // nullable (machine has it; human may not)
+  ciLow  Decimal? @map("ci_low") @db.Decimal(12, 6) // nullable
+  ciHigh Decimal? @map("ci_high") @db.Decimal(12, 6) // nullable
+
+  // Machine stamp — NULLABLE here (unlike ResearchFinding): human_audited rows carry NO
+  // stamp. The repo's upsert enforces the law: 'machine' REQUIRES both; 'human_audited'
+  // forces both NULL.
+  auditVerdict   String?   @map("audit_verdict") @db.VarChar(16) // 'leakage_clean' | 'leakage_found' — machine only
+  auditStampedAt DateTime? @map("audit_stamped_at") @db.Timestamptz(6) // machine only
+
+  evalWindow String?   @map("eval_window") @db.VarChar(64) // nullable
+  summary    String?   @db.Text // one-line takeaway
+  memoPath   String?   @map("memo_path") @db.Text // repo-relative path for human entries
+  testedOn   DateTime? @map("tested_on") @db.Date // nullable
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([source, testedOn(sort: Desc)]) // Library list: filter by source, newest-first
+  @@map("research_catalog")
+}

@@ -52,3 +52,15 @@ export type {
   ResolvedVerdictRow,
   UserVerdictRow
 } from './researchLifecycleRepository'
+
+export {
+  researchCatalogRepo,
+  ResearchCatalogRepository
+} from './researchCatalogRepository'
+export type {
+  CatalogKind,
+  CatalogSource,
+  CatalogAuditVerdict,
+  CatalogUpsertInput,
+  CatalogEntry
+} from './researchCatalogRepository'

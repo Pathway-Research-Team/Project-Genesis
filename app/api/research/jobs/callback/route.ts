@@ -24,7 +24,7 @@
  * Revisit: when the Phase 2 operator worker holds CRON_SECRET and drives this end-to-end.
  */
 import { NextResponse } from 'next/server'
-import { researchJobsRepo, researchLifecycleRepo } from '@/repositories'
+import { researchJobsRepo, researchLifecycleRepo, researchCatalogRepo } from '@/repositories'
 import type { ResearchStage } from '@/repositories'
 
 export const dynamic = 'force-dynamic'
@@ -171,6 +171,44 @@ export async function POST(request: Request) {
     // then mark the job DONE. The stream forwards this stamped finding verbatim — it never recomputes.
     const prog = await researchLifecycleRepo.appendProgress({ jobId, stage: 'verdict' })
     await researchLifecycleRepo.updateJobStatus(jobId, 'DONE')
+
+    // --- Derived convenience: auto-add a 'machine' catalog entry so every resolved verdict
+    // becomes shared team knowledge (the worker checks the catalog to REUSE known results).
+    // The finding + job status above are the SOURCE OF TRUTH; the catalog is derived. A catalog
+    // write must NEVER fail the verdict write, so it is wrapped in its own try/catch and only
+    // attempted when the worker sent `archetype` (backward compatible with pre-catalog payloads).
+    if (typeof v.archetype === 'string' && v.archetype.length > 0) {
+      const archetype = v.archetype
+      const title =
+        typeof v.title === 'string' && v.title.length > 0
+          ? v.title
+          : `${archetype} — ${kind}`
+      const summary = typeof v.summary === 'string' ? v.summary : null
+      try {
+        await researchCatalogRepo.upsertCatalogEntry({
+          fingerprint: v.auditId, // the harness fingerprint == auditId
+          source: 'machine',
+          archetype,
+          title,
+          kind: kind as 'KILL' | 'WATCHLIST' | 'SURVIVOR',
+          metric: c.metric,
+          value: c.value,
+          ci: ci ?? null,
+          auditVerdict: c.auditVerdict as 'leakage_clean' | 'leakage_found',
+          auditStampedAt: c.auditStampedAt as string,
+          evalWindow: v.evalWindow,
+          summary,
+        })
+      } catch (err) {
+        // Derived convenience only — the verdict is already durably written. Log and move on.
+        console.error(
+          `[research/callback] catalog upsert failed for auditId=${String(
+            v.auditId
+          )} (verdict write already committed):`,
+          err
+        )
+      }
+    }
 
     return json({ ok: true, progressId: prog.id, findingJobId: finding.jobId })
   }
