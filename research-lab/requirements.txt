@@ -1,0 +1,12 @@
+# Research Desk WORKER deps — operator-laptop host (Phase 1 / Increment 2).
+# Deliberately SEPARATE from ml/requirements.txt (the Render ML prediction server) — the
+# worker runs on the operator's machine, not Render, so its deps must not bloat that deploy.
+#
+# Install into the existing ml env:
+#   ml/venv/bin/pip install -r research-lab/requirements.txt
+#
+# numpy / pandas / pyarrow are already provided by the ml/ env and the audited dip machinery
+# (ml/experiments/daily_dip_lib.py, daily_dip_gate3_null.py) the harness imports.
+
+psycopg2-binary==2.9.12   # desk_worker.py: poll + atomically claim QUEUED jobs from Supabase
+requests==2.31.0          # run_desk.py: POST progress/verdict to the CRON_SECRET-guarded callback

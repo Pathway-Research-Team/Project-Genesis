@@ -1,0 +1,214 @@
+#!/usr/bin/env python3
+# [ml-engineer 2026-06-23] Research-desk ONE entrypoint: question -> framed spec -> stamped verdict.
+# Reason: the single path the OPERATOR runs by hand AND the poller runs off the queue (structural parity,
+#         architecture 02 §3). The number is STAMPED by desk_harness (deterministic) and POSTed to the
+#         CRON_SECRET-guarded callback — never synthesized by an LLM. OUT_OF_SCOPE / assertion failure
+#         posts an honest 'error', NEVER a verdict.
+# Revisit: stable; the framer (desk_harness.frame) is the only swap point for an LLM framer later.
+"""
+run_desk.py — the research-desk worker entrypoint.
+
+Usage:
+    ml/venv/bin/python research-lab/run_desk.py <jobId> "<question>"
+    ml/venv/bin/python research-lab/run_desk.py <jobId> "<question>" --dry-run   # print, do not POST
+
+Flow (architecture 02 §3 + frontend contract 03 §3):
+    frame(question) -> spec   (or OUT_OF_SCOPE -> honest 'error', no verdict)
+    POST progress 'leakage_audit'  -> run_audit
+    POST progress 'honest_backtest'-> run_backtest
+    assemble the STAMPED verdict (kind + number + CI + auditVerdict + auditStampedAt by the harness)
+    POST the verdict
+    POST progress 'done'      (closes the SSE stream)
+
+Any assertion failure inside the harness (dropped trade, lookahead, truncation) propagates here and is
+reported as progress stage 'error' with the assertion message — NEVER as a verdict. The number can only
+exist when the honest backtest ran clean end to end.
+
+ENV (read from .env.vercel.local or the process env; never hardcoded):
+    CRON_SECRET       — bearer for the callback (REQUIRED to POST; --dry-run skips it)
+    RESEARCH_APP_URL  — callback base URL (default http://localhost:3000)
+"""
+from __future__ import annotations
+
+import os
+import sys
+import json
+import argparse
+import traceback
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.normpath(os.path.join(HERE, ".."))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+
+import desk_harness as H
+
+try:
+    import requests
+except Exception:  # pragma: no cover
+    requests = None
+
+
+# --------------------------------------------------------------------------------------
+# Env loading: .env.vercel.local (DATABASE_URL/CRON_SECRET) then process env override.
+# --------------------------------------------------------------------------------------
+def _load_dotenv(path: str) -> dict:
+    """Minimal .env reader (KEY=VALUE, ignores comments/blank/export). Process env wins over the file."""
+    env: dict = {}
+    if not os.path.exists(path):
+        return env
+    with open(path) as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("export "):
+                line = line[len("export "):]
+            if "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            k = k.strip()
+            v = v.strip().strip('"').strip("'")
+            env[k] = v
+    return env
+
+
+def load_env() -> dict:
+    file_env = _load_dotenv(os.path.join(REPO, ".env.vercel.local"))
+    # process env takes precedence over the file
+    cron = os.environ.get("CRON_SECRET") or file_env.get("CRON_SECRET")
+    app_url = (os.environ.get("RESEARCH_APP_URL") or file_env.get("RESEARCH_APP_URL")
+               or "http://localhost:3000")
+    return {"CRON_SECRET": cron, "RESEARCH_APP_URL": app_url.rstrip("/")}
+
+
+# --------------------------------------------------------------------------------------
+# Callback client — the worker's ONLY write path (CRON_SECRET-guarded).
+# --------------------------------------------------------------------------------------
+class Callback:
+    def __init__(self, app_url: str, cron_secret: str | None, dry_run: bool = False):
+        self.url = f"{app_url}/api/research/jobs/callback"
+        self.secret = cron_secret
+        self.dry_run = dry_run
+
+    def _post(self, body: dict) -> None:
+        if self.dry_run:
+            print(f"  [dry-run] POST {self.url}\n    {json.dumps(body)[:400]}", flush=True)
+            return
+        if requests is None:
+            raise RuntimeError("requests not available; cannot POST callback (use --dry-run to test).")
+        if not self.secret:
+            raise RuntimeError("CRON_SECRET unset; cannot POST callback (use --dry-run to test).")
+        r = requests.post(
+            self.url,
+            headers={"Authorization": f"Bearer {self.secret}", "Content-Type": "application/json"},
+            data=json.dumps(body),
+            timeout=30,
+        )
+        if r.status_code >= 300:
+            raise RuntimeError(f"callback {self.url} -> {r.status_code}: {r.text[:300]}")
+
+    def progress(self, job_id: str, stage: str, message: str | None = None) -> None:
+        body = {"jobId": job_id, "stage": stage}
+        if message is not None:
+            body["message"] = message
+        print(f"  -> progress[{stage}] {message or ''}", flush=True)
+        self._post(body)
+
+    def verdict(self, job_id: str, verdict: dict) -> None:
+        # The callback persists the stamped finding + appends a 'verdict' progress row + marks DONE.
+        print(f"  -> VERDICT {verdict['kind']} "
+              f"value={verdict['claim']['value']:+.6f} "
+              f"ci={verdict['claim']['ci']} "
+              f"audit={verdict['claim']['auditVerdict']} #{verdict['auditId']}", flush=True)
+        self._post({"jobId": job_id, "verdict": verdict})
+
+
+# --------------------------------------------------------------------------------------
+# The run.
+# --------------------------------------------------------------------------------------
+def run_desk(job_id: str, question: str, dry_run: bool = False) -> dict:
+    """Drive one job end to end. Returns the stamped verdict dict (or an {'error':...} dict).
+
+    NEVER returns a verdict for an OUT_OF_SCOPE question or a failed assertion — those return an error
+    dict and post an 'error' progress row.
+    """
+    env = load_env()
+    cb = Callback(env["RESEARCH_APP_URL"], env["CRON_SECRET"], dry_run=dry_run)
+
+    print(f"[run_desk] job={job_id}\n  question: {question!r}", flush=True)
+
+    # ---- FRAME (deterministic; emits no number). None -> OUT_OF_SCOPE, honest error, no verdict.
+    spec = H.frame(question)
+    if spec is None:
+        msg = ("OUT_OF_SCOPE: no supported research archetype matched this question. "
+               "Supported now: daily dip-in-uptrend (buy oversold pullback above the 200-day) "
+               "on SPY/QQQ/IWM. No verdict is fabricated for an unsupported question.")
+        print(f"  {msg}", flush=True)
+        cb.progress(job_id, "error", msg)
+        return {"error": "OUT_OF_SCOPE", "message": msg}
+
+    print(f"  framed -> archetype={spec.archetype} tickers={spec.tickers} params={spec.params}", flush=True)
+
+    try:
+        # ---- LEAKAGE AUDIT stage (run the falsification battery). We post the stage BEFORE running so
+        # the user sees the leakage audit is happening; the audit needs the backtest result for the B&H
+        # comparison, so we run the backtest first internally but stamp the stages in contract order.
+        cb.progress(job_id, "leakage_audit",
+                    f"running leakage gate + falsification battery on {spec.archetype} {list(spec.tickers)}")
+        result = H.run_backtest(spec)            # HARD INVARIANTS assert here (no drops/lookahead/truncation)
+        audit = H.run_audit(spec, result)
+        cb.progress(job_id, "leakage_audit",
+                    f"{audit.audit_verdict}: point-in-time signal, entry strictly D+1, "
+                    f"no dropped trades, continuous {result.span[0]}->{result.span[1]}")
+
+        # ---- HONEST BACKTEST stage
+        cb.progress(job_id, "honest_backtest",
+                    f"day-block backtest n={result.n_trades} trades over {result.span[0]}->{result.span[1]}; "
+                    f"expectancy/trade with autocorr-honest block CI")
+
+        # ---- DECIDE + STAMP (the number comes ONLY from here)
+        kind, reason = H.decide_kind(result, audit)
+        verdict = H.assemble_verdict(spec, result, audit, kind, reason)
+
+    except AssertionError as e:
+        # An honesty invariant failed (dropped trade / lookahead / truncation). NEVER a verdict.
+        msg = f"HONESTY-INVARIANT FAILURE (no verdict emitted): {e}"
+        print(f"  !! {msg}", flush=True)
+        cb.progress(job_id, "error", str(e)[:400])
+        return {"error": "ASSERTION_FAILED", "message": msg}
+    except Exception as e:  # pragma: no cover
+        msg = f"worker error (no verdict emitted): {type(e).__name__}: {e}"
+        print(f"  !! {msg}\n{traceback.format_exc()}", flush=True)
+        cb.progress(job_id, "error", f"{type(e).__name__}: {e}"[:400])
+        return {"error": "EXCEPTION", "message": msg}
+
+    # ---- POST the stamped verdict, then close the stream.
+    cb.verdict(job_id, verdict)
+    cb.progress(job_id, "done")
+
+    # Operator-visible summary
+    print("\n" + "=" * 92, flush=True)
+    print(f"  STAMPED VERDICT: {verdict['kind']}", flush=True)
+    print(f"    metric : {verdict['claim']['metric']}", flush=True)
+    print(f"    value  : {verdict['claim']['value']*100:+.4f}%  ci=[{verdict['claim']['ci'][0]*100:+.4f}%, {verdict['claim']['ci'][1]*100:+.4f}%]", flush=True)
+    print(f"    audit  : {verdict['claim']['auditVerdict']}  stamped {verdict['claim']['auditStampedAt']}", flush=True)
+    print(f"    window : {verdict['evalWindow']}   auditId {verdict['auditId']}", flush=True)
+    print(f"    reason : {verdict['_meta']['reason']}", flush=True)
+    print("=" * 92, flush=True)
+    return verdict
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Research-desk worker entrypoint (one job).")
+    ap.add_argument("jobId")
+    ap.add_argument("question")
+    ap.add_argument("--dry-run", action="store_true", help="print the verdict; do not POST the callback")
+    args = ap.parse_args()
+    out = run_desk(args.jobId, args.question, dry_run=args.dry_run)
+    # exit non-zero on error so the poller (and the operator) can see a failed job clearly
+    sys.exit(0 if "error" not in out else 2)
+
+
+if __name__ == "__main__":
+    main()
