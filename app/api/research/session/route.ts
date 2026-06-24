@@ -48,14 +48,28 @@ export async function POST(request: Request) {
     return jsonResponse({ error: `displayName must be <= ${MAX_NAME_CHARS} characters` }, 400)
   }
 
-  const user = await researchUsersRepo.upsertUser({ displayName })
+  let user: { id: string; displayName: string }
+  try {
+    user = await researchUsersRepo.upsertUser({ displayName })
+  } catch (err) {
+    // Most common cause: DATABASE_URL not loaded (Next does not read .env.vercel.local) or the
+    // 006/007 migrations not applied. Return JSON so the client shows a real message instead of
+    // the opaque "Unexpected end of JSON input".
+    console.error('[research/session] upsertUser failed:', err)
+    return jsonResponse(
+      { error: 'Research session store is unavailable (check DATABASE_URL + migrations).' },
+      503,
+    )
+  }
 
   const response = jsonResponse({ userId: user.id, displayName: user.displayName })
   response.cookies.set({
     name: COOKIE_NAME,
     value: user.id,
     httpOnly: true,
-    secure: true,
+    // Secure only in production: a Secure cookie is dropped over http://localhost in some
+    // browsers, which would loop onboarding. Localhost dev is http; prod is https.
+    secure: process.env.NODE_ENV === 'production',
     sameSite: 'lax',
     path: '/',
     maxAge: COOKIE_MAX_AGE_SECONDS,

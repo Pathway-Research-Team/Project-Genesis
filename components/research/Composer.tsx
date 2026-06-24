@@ -2,6 +2,7 @@
 
 import { useState } from 'react'
 import type { Verdict } from '@/types/research'
+import { readResponseJson } from '@/lib/researchFetch'
 
 interface ChatResponse {
   jobId: string
@@ -38,10 +39,10 @@ export default function Composer({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ question }),
       })
-      const data = (await res.json()) as ChatResponse & { error?: string }
+      const data = await readResponseJson<ChatResponse>(res)
 
-      if (!res.ok) {
-        throw new Error(data.error || 'Could not enqueue the question')
+      if (!res.ok || !data.jobId) {
+        throw new Error(data.error || `Could not enqueue the question (HTTP ${res.status})`)
       }
 
       // Construct the INTAKE verdict from the contract. By the type system, this arm has no
@@ -50,7 +51,7 @@ export default function Composer({
         kind: 'INTAKE',
         jobId: data.jobId,
         question,
-        plan: data.plan,
+        plan: data.plan ?? '',
         createdAt: new Date().toISOString(),
       }
 

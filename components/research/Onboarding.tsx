@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import { readResponseJson } from '@/lib/researchFetch'
 
 /**
  * Onboarding — the "what should we call you?" gate.
@@ -27,10 +28,10 @@ export default function Onboarding() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ displayName }),
       })
-      const data = (await res.json()) as { userId?: string; error?: string }
+      const data = await readResponseJson<{ userId: string }>(res)
 
       if (!res.ok || !data.userId) {
-        throw new Error(data.error || 'Could not start a session')
+        throw new Error(data.error || `Could not start a session (HTTP ${res.status})`)
       }
 
       // The session cookie is now set by the server. Reload so the server shell reads rd_uid
