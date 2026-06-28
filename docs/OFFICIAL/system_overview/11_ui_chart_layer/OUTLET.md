@@ -262,6 +262,36 @@ The chart must respond to:
 - Play/pause state (auto-advance)
 - Speed changes (update rate)
 
+### With Research Team Console
+
+The homepage (`/`) acts as a research-team console surface owned by the UI layer. It starts with a centered prompt box, moves that prompt box to the top after intake, opens a hamburger history drawer for previous `research-lab` chats, and keeps `research-lab/findings.md` separate from the chat as the durable verdict surface.
+
+| Interface | Input | Output | Boundary |
+|-----------|-------|--------|----------|
+| `POST /api/research/chat` | `{ messages, recaptchaToken }` | AI research-team response + saved artifact path | Runs AI server-side with research-team prompts; no provider keys in browser |
+| `GET /api/research-lab` | No body | Sorted text-artifact list under `research-lab` | Lists only `.md`, `.txt`, `.json`, `.csv`, `.tsv` files |
+| `GET /api/research-lab?path=<relative>` | Relative artifact path | File content and metadata | Rejects absolute paths, traversal, non-text extensions, and oversized files |
+| `POST /api/research-lab` | `{ path, content, recaptchaToken }` | Saved artifact metadata | Verifies reCAPTCHA for hosted writes; writes only under `research-lab`; creates parent directories as needed |
+
+Failure boundary:
+- Invalid or escaping paths return a JSON error and do not touch the filesystem.
+- Non-text artifacts are rejected.
+- Oversized artifacts are rejected before read/write.
+- Hosted writes fail closed if `RECAPTCHA_SECRET_KEY` is missing in production.
+- The browser may receive only the public reCAPTCHA site key (`NEXT_PUBLIC_RECAPTCHA_SITE_KEY`); verification and all other secrets stay server-side.
+- Hosted serverless environments without persistent writable project files may reject writes at the platform/filesystem layer; production persistence should move to database or object storage.
+- The realtime backtest area is UI-only until connected to a server-side allowlisted worker; the browser must never receive arbitrary shell access.
+- AI chat fails closed with a configuration error if the server-side AI provider / Vercel AI Gateway credentials are missing.
+
+Determinism guarantees:
+- The API resolves every requested path against `process.cwd()/research-lab`.
+- Same relative path and content produce the same saved artifact bytes.
+- The console saves AI research-team transcripts as markdown artifacts in `research-lab/active-tests`.
+- The visible research-team path follows the CLI sequence: prompt → Inventor → Edge Prosecutor → Options Economist → ML Engineer leakage gate → realtime backtest worker → Findings.
+
+Connection ladder:
+`app/page.tsx` research console → UI layer → `app/api/research/chat/route.ts` AI research API → `research-lab` transcript artifact → allowlisted backtest worker (planned) → `research-lab/findings.md`.
+
 ---
 
 ## Visual Cortex Analogy

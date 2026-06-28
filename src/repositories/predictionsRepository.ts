@@ -37,6 +37,8 @@ export interface LedgerSignalInput {
   modelName: string
   modelSha256: string | null
   generatedAt: Date
+  capturedHour: number // ET poll hour (DEFECT B decision-bar alignment)
+  decisionHour: number // canonical decision hour for this session (early=10, late=14)
 }
 
 /** The realized outcome backfilled after close — never written with generation. */
@@ -372,44 +374,76 @@ export class PredictionsRepository {
   // ===========================================================================
 
   /**
-   * Log a live extreme-bucket signal at GENERATION time. Idempotent: a second call
-   * for the same (ticker, session, trading_day) within a session is a no-op (returns 0).
-   * Outcome columns are intentionally left NULL — they are backfilled after close.
+   * Log a live extreme-bucket signal at GENERATION time, keyed by (ticker, session, trading_day)
+   * via the partial unique index `predictions_ledger_uq` (WHERE source='live'), which Prisma's
+   * typed upsert cannot target.
    *
-   * Uses a raw INSERT ... ON CONFLICT against the PARTIAL unique index
-   * `predictions_ledger_uq` (WHERE source='live'), which Prisma's typed upsert cannot target.
+   * [database 2026-06-16] DEFECT B fence: the hourly log cron may fire several times per session.
+   * Previously ON CONFLICT DO NOTHING froze the FIRST extreme poll, which is NOT the canonical
+   * decision bar the MANIFEST scores (early 10:00 / late 14:00 ET). We now ON CONFLICT DO UPDATE
+   * to keep the poll CLOSEST to the decision hour:
+   *   - replace the stored row only if |captured_hour - decision_hour| of the incoming poll is
+   *     STRICTLY less than the stored row's distance (ties keep the incumbent -> repeated same-hour
+   *     polls are no-ops), AND
+   *   - never overwrite a row that has already been resolved/flagged (resolved_at IS NULL AND
+   *     resolution_status IS NULL) — generation must never clobber an outcome (leakage discipline).
+   * This converges each (ticker, session, day) onto the decision-bar probability/reference as the
+   * session progresses, making live apples-to-apples with the backtest.
    *
-   * @returns number of rows inserted (1 = new signal logged, 0 = already logged)
+   * @returns 1 if the row was inserted or moved closer to the decision bar; 0 if it was a no-op.
    */
   async logLedgerSignal(input: LedgerSignalInput): Promise<number> {
     // `timestamp` (legacy NOT NULL column) = generation instant for ledger rows.
-    const inserted = await prisma.$executeRaw`
+    const affected = await prisma.$executeRaw`
       INSERT INTO predictions (
         id, ticker, timeframe, "timestamp", model_name,
         predicted_direction, confidence,
         source, session, trading_day, probability, bucket,
-        reference_price, model_sha256, generated_at, created_at
+        reference_price, model_sha256, generated_at, captured_hour, created_at
       ) VALUES (
         uuid_generate_v4(), ${input.ticker.toUpperCase()}, ${input.timeframe}, ${input.generatedAt}, ${input.modelName},
         ${input.predictedDirection}, ${input.probability},
         'live', ${input.session}, ${input.tradingDay}::date, ${input.probability}, ${input.bucket},
-        ${input.referencePrice}, ${input.modelSha256}, ${input.generatedAt}, NOW()
+        ${input.referencePrice}, ${input.modelSha256}, ${input.generatedAt}, ${input.capturedHour}, NOW()
       )
       ON CONFLICT (ticker, session, trading_day) WHERE source = 'live'
-      DO NOTHING
+      DO UPDATE SET
+        predicted_direction = EXCLUDED.predicted_direction,
+        confidence          = EXCLUDED.confidence,
+        probability         = EXCLUDED.probability,
+        bucket              = EXCLUDED.bucket,
+        reference_price     = EXCLUDED.reference_price,
+        model_sha256        = EXCLUDED.model_sha256,
+        generated_at        = EXCLUDED.generated_at,
+        captured_hour       = EXCLUDED.captured_hour,
+        "timestamp"         = EXCLUDED."timestamp"
+      WHERE predictions.resolved_at IS NULL
+        AND predictions.resolution_status IS NULL
+        AND (
+          predictions.captured_hour IS NULL
+          OR abs(EXCLUDED.captured_hour - ${input.decisionHour}) < abs(predictions.captured_hour - ${input.decisionHour})
+        )
     `
-    return inserted
+    // $executeRaw returns rows affected: 1 for a fresh insert OR a qualifying decision-bar update,
+    // 0 when the WHERE blocked the update (incumbent already at/closer to the decision bar, or resolved).
+    return affected
   }
 
   /**
    * Find live ledger rows that have NOT yet been resolved (no outcome backfilled).
    * Optionally bounded to a trading day; otherwise returns all unresolved (today + any prior).
+   *
+   * [database 2026-06-16] Also exclude rows with a terminal resolution_status (DEFECT C):
+   *   a 'split_skip' row has resolvedAt NULL (we never wrote an outcome) but must NOT be
+   *   re-examined every backfill — the split-basis mismatch is permanent. Filtering on
+   *   resolutionStatus: null keeps the backfill from spinning on poisoned rows.
    */
   async findUnresolvedLedger(tradingDay?: Date) {
     return await prisma.prediction.findMany({
       where: {
         source: 'live',
         resolvedAt: null,
+        resolutionStatus: null,
         ...(tradingDay ? { tradingDay } : {}),
       },
       orderBy: { tradingDay: 'asc' },
@@ -435,7 +469,25 @@ export class PredictionsRepository {
         correct,
         accuracy: correct ? 1.0 : 0.0,
         resolvedAt: outcome.resolvedAt,
+        resolutionStatus: 'resolved',
       },
+    })
+  }
+
+  /**
+   * DEFECT C fail-closed flag (R13.1): a corporate split fell between the RAW reference
+   * date and the ADJUSTED close date, so the two prices are on different adjustment bases
+   * and any computed direction would be silently corrupted. We mark the row terminal WITHOUT
+   * writing an outcome: resolutionStatus='split_skip', correct/actualDirection left NULL, so
+   * the row is excluded from getLiveWinRate and never re-examined by the backfill. Idempotent.
+   */
+  async flagSplitSkip(id: string): Promise<Prediction> {
+    const row = await prisma.prediction.findUnique({ where: { id } })
+    if (!row) throw new Error(`Ledger prediction ${id} not found`)
+    if (row.resolutionStatus) return row // already terminal — idempotent
+    return await prisma.prediction.update({
+      where: { id },
+      data: { resolutionStatus: 'split_skip' },
     })
   }
 
@@ -449,8 +501,18 @@ export class PredictionsRepository {
     byTicker: LiveWinRateBucket[]
     bySession: LiveWinRateBucket[]
   }> {
+    // Win rate is computed ONLY from cleanly-resolved rows. `correct IS NOT NULL` already
+    // excludes DEFECT C split_skip rows (we never write `correct` for them). We also OR-guard
+    // resolutionStatus explicitly: 'resolved' (post-migration-004 clean rows) OR NULL (rows
+    // resolved before 004, which keep counting). A bare `not: 'split_skip'` would WRONGLY drop
+    // NULL rows under Prisma's three-valued NULL semantics, so we spell the OR out.
     const resolved = await prisma.prediction.findMany({
-      where: { source: 'live', resolvedAt: { not: null }, correct: { not: null } },
+      where: {
+        source: 'live',
+        resolvedAt: { not: null },
+        correct: { not: null },
+        OR: [{ resolutionStatus: 'resolved' }, { resolutionStatus: null }],
+      },
       select: { ticker: true, session: true, correct: true, tradingDay: true },
     })
 

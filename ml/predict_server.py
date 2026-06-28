@@ -1,6 +1,26 @@
 """
 FVG Multi-Ticker Prediction Server (Improved v2)
 
+============================================================================
+!!! DEPRECATED — LEGACY / DIVERGENT — NOT THE SERVED MODEL !!!
+# [ml-engineer 2026-06-17] Quarantined: do NOT use for win-rate reads or trading.
+# Reason: this monolith has DIVERGED from the deployed server (`server.app:app`,
+#   ml/Procfile / render.yaml). Two confirmed skews make any number it reports a lie
+#   about the production system:
+#     1. Session boundary: this file splits early/late at `hour < 11`, while
+#        training (train_time_split.py), backtest_v6.py and serving
+#        (server/v6/predictions.py) use `hour <= 11`. Different boundary => the 11:00
+#        bar lands in a different session => different features => different probs.
+#     2. It reads today's FORMING daily bar (intraday) rather than the as-of partial
+#        the serving path reconstructs — a look-ahead the gate does not allow.
+#   Local "win rate" read from this server is train/serve-skewed, i.e. it describes a
+#   system that is not deployed. The advertised accuracy strings below are likewise
+#   stale (see `model_accuracy`). `make server` now launches `server.app:app` instead.
+# Status: kept on disk only because docs/spec/tests still reference it by NAME (no
+#   Python module imports it — verified 2026-06-17). Deprecate + redirect, do not delete.
+# Revisit: delete once docs/SPEC_TEST_TRACE references migrate to server.app:app.
+============================================================================
+
 Flask server that loads trained ensemble models for each ticker
 (SPY, QQQ, IWM) and provides predictions via HTTP API.
 
@@ -3565,10 +3585,19 @@ def trading_directions():
                 'time_stop': '3:50 PM ET'
             }
         },
+        # [ml-engineer 2026-06-17] Corrected stale/misleading advertised accuracies.
+        # `late_target_a` (89-92%) described Target A in the LATE session — a signal
+        # serving does NOT trade late; the late session trades Target B (close>11am).
+        # Honest extreme-bucket (>=0.75/<=0.25) accuracy from the holdout-verified gate
+        # (ml/v6_models/MANIFEST.json, 2026-06-17 regen; backtest 2026-01-01..06-10, NOT
+        # live): EARLY (Target A) 86-90%, LATE (Target B, traded) 81-87%. Note: this
+        # legacy server is itself divergent (see module docstring) — these strings are
+        # for reference parity with the served model only.
         'model_accuracy': {
-            'late_target_a': '89-92% (full year)',
-            'late_target_b': '79-82% (full year)',
-            'peak_hours': '1-3 PM (100% recent)'
+            'early_target_a': '86-90% extreme-bucket (backtest 2026 YTD, not live)',
+            'late_target_b': '81-87% extreme-bucket — TRADED late target (backtest 2026 YTD, not live)',
+            '_note': ('late_target_a removed: Target A is not traded in the late session. '
+                      'Source: ml/v6_models/MANIFEST.json (holdout-verified gate).'),
         }
     }
 
@@ -4429,6 +4458,34 @@ def rpe_analysis():
 load_models()
 
 if __name__ == '__main__':
+    # [ml-engineer 2026-06-17] Loud deprecation guard. This legacy monolith has
+    # diverged from the deployed server (session boundary `<11` vs `<=11`, reads
+    # today's forming bar). Win-rate / accuracy read here is train/serve-skewed and
+    # does NOT describe production (`server.app:app`). Refuse to start unless the
+    # operator explicitly opts in, so nobody trades or measures off it by accident.
+    import sys as _sys
+    import warnings as _warnings
+    _BANNER = (
+        "\n" + "!" * 72 +
+        "\n!!  DEPRECATED LEGACY SERVER — predict_server.py — NOT THE SERVED MODEL  !!"
+        "\n!!  Production runs `gunicorn server.app:app` (ml/Procfile / render.yaml).  !!"
+        "\n!!  This monolith uses session boundary hour<11 (training/serving use      !!"
+        "\n!!  hour<=11) and reads today's forming bar — its win-rate numbers are      !!"
+        "\n!!  train/serve-skewed and describe a system that is not deployed.          !!"
+        "\n!!  Use:  make server   (now launches server.app:app)                       !!"
+        "\n" + "!" * 72 + "\n"
+    )
+    _warnings.warn(
+        "predict_server.py is the deprecated/divergent legacy monolith; "
+        "use server.app:app. See module docstring.",
+        DeprecationWarning, stacklevel=2,
+    )
+    print(_BANNER, file=_sys.stderr)
+    if os.environ.get('ALLOW_LEGACY_PREDICT_SERVER') != '1':
+        print("Refusing to start the legacy server. To override for a one-off legacy\n"
+              "comparison, set ALLOW_LEGACY_PREDICT_SERVER=1 (you are on your own — its\n"
+              "output is NOT the deployed model).", file=_sys.stderr)
+        _sys.exit(2)
     if len(models) > 0 or combined_model is not None:
         port = int(os.environ.get('PORT', 5001))
         print("\n" + "="*50)

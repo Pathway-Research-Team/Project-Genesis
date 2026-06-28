@@ -65,11 +65,19 @@ typecheck:
 # DEVELOPMENT
 # =============================================================================
 
+# [ml-engineer 2026-06-17] `make server` now launches the PRODUCTION entrypoint.
+# Reason: this used to launch the legacy ml/predict_server.py monolith, which is a
+#   stale/divergent server (session boundary `<11` vs training/serving `<=11`, reads
+#   today's forming bar) — local "win rate" reads there did NOT match the deployed
+#   model. Production runs `gunicorn server.app:app` (ml/Procfile, render.yaml); dev
+#   must too, or local numbers describe a system that isn't served.
+# Revisit: stable unless the production entrypoint moves off server.app:app.
 server:
-	POLYGON_API_KEY=$(POLYGON_API_KEY) python3 predict_server.py
+	@command -v gunicorn >/dev/null 2>&1 || pip3 install gunicorn --quiet
+	POLYGON_API_KEY=$(POLYGON_API_KEY) gunicorn server.app:app --bind 0.0.0.0:$${PORT:-5001} --timeout 120 --workers 2
 
 server-dev:
-	FLASK_ENV=development POLYGON_API_KEY=$(POLYGON_API_KEY) python3 predict_server.py
+	FLASK_ENV=development POLYGON_API_KEY=$(POLYGON_API_KEY) PORT=$${PORT:-5001} python3 -m flask --app server.app:app run --host 0.0.0.0 --port $${PORT:-5001} --debug
 
 # =============================================================================
 # CLEANUP

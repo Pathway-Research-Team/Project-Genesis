@@ -68,15 +68,17 @@ try {
       tradingDay, predictedDirection: 'LONG', probability: 0.91,
       bucket: 'very_strong_bull', referencePrice: 100.0,
       modelName: 'zzztest_intraday_v6', modelSha256: 'TEST', generatedAt: new Date(),
+      capturedHour: 14, decisionHour: 14, // DEFECT B: poll on the canonical late decision bar
     })
     console.log('5. test insert rows affected:', ins, ins === 1 ? '(OK)' : '')
 
-    // idempotency: second call must be a no-op
+    // DEFECT B: a same-hour (or no-closer) re-run must be a no-op; a CLOSER poll would replace.
     const ins2 = await predictionsRepo.logLedgerSignal({
       ticker: TEST_TICKER, timeframe: 'intraday', session: 'late',
       tradingDay, predictedDirection: 'LONG', probability: 0.91,
       bucket: 'very_strong_bull', referencePrice: 100.0,
       modelName: 'zzztest_intraday_v6', modelSha256: 'TEST', generatedAt: new Date(),
+      capturedHour: 14, decisionHour: 14,
     })
     console.log('   idempotent re-run rows affected:', ins2, ins2 === 0 ? '(OK — no duplicate)' : '(FAIL)')
 

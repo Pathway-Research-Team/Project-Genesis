@@ -1,5 +1,24 @@
 # Inventor Proposals — Features & Model Plans
 
+## Run 2 — 2026-06-24: profit-translation pathways (real ThetaData + corrected settlement, before/after leak audit)
+
+Full research-desk loop (architect-led; council before/after ML-pipeline leak audit; operator steers: re-validate the prior "winners" on REAL option data + corrected settlement, be optimistic but honest, every change must raise system integrity). 5 ranked pathways; all numbers BACKTEST on cached real ThetaData/Polygon, ZERO live R13 rows. Full record + per-seat signatures: `ARCHITECT_LOG.md` 2026-06-24. Workflow run `wf_28cb426d-75b`.
+
+> ### Standing context after this run
+> The PRE-audit re-classified the floating "winners": the **NR7 0DTE condor "strongest lead" = SURVIVORSHIP** (NR7 selects forward-low-vol days; CI excludes zero but the fat tail is un-sampled) → WATCHLIST not survivor; the **put-spread/condor "survivors" = settlement-bug** (np.clip per-leg, ~3.6× inflation; corrected SPY~0/QQQ marginal/IWM neg, XSP neg every year) → NO TRADE; the **np.clip bug is STILL LIVE** in 4 scripts (condor_regime_audit.py:61, edge_attribution_2025_2026.py:28, lowvix_thinness_2025_2026.py:34, recent_ci_split_2025_2026.py:39 → DO-NOT-CITE). The **gate decision-bar at `promote_models.py:354` (`h <= dec_hour`) is UNFIXED** — MANIFEST EARLY 0.86-0.90 / LATE 0.81-0.87 are leaky ceilings; honest EARLY direction ~80.9% (bucket population ~halves).
+
+| # | Pathway | Kind | Decision | Crux |
+|---|---|---|---|---|
+| PW1 | V6-direction-gated 0DTE put-spread seller | forward-edge | **APPROVED-WITH-CONDITIONS → POST-AUDIT BLOCK** | Lone dollar lead: QQQ gate≥0.65 **+0.246/sh, FWER p=0.0010, positive every year incl. 2022**; SPY FWER fails (p=0.0645), IWM dropped (tail-KILL). BLOCKED: served prob_a reads the ~10:59 hourly close but the chain is priced at 09:45 = the decision-bar leak that killed the V6 SURVIVOR; served-vs-WF prob disagree ~27% of days. Pin one decision-bar convention end-to-end + re-clear CI-low>0 on the served series before any greenlight. Proof = forward ledger, not backtest. |
+| PW2 | Stand up the R13 live ledger (prove direction forward) | go-live | **APPROVED-WITH-CONDITIONS** (best-for-production) | Only path to a fundable LIVE claim (0 live rows today). Apply migration 004 to prod Supabase (IPv4 path — still not applied) + confirm CRON_SECRET; pre-register an ABSOLUTE day-level gate (extreme-acc≥0.80, day-block CI-low≥0.70 on ≥2/3 tickers) on correlation-aware effective N (~2 indep units/day); publish null until N accrues (~8-10 months/unit). Direction-only ledger may never ship a dollar number. |
+| PW3 | Path-aware options-PnL settlement engine | methodology | **APPROVED-WITH-CONDITIONS** (harness-scoped) | One audited `owed=min(max(Ks-eod,0)-max(Kl-eod,0),W)` + reject-fill-from-bar-closing-after-entry + day-block CI, behind the desk_harness seam → structurally deletes the np.clip bug class. GREENLIGHT = reproduces signed corrected numbers + flips the 4 bugged scripts + asserts fire on synthetic breach/close-after-entry. STOP-THE-LINE on any production touch (ledger stays direction-only). |
+| PW4 | 45-DTE put-spread forward-resolve | re-validation | **KILLED** | "+13%/yr, 90%-win" was a sparse-strike WIDTH artifact (realized width median ~$270 not $75; edge monotone-in-width, NEGATIVE at $25-50; n→13 at discipline) with -91.4% overlapping-hold max-DD (Calmar 0.04, dominated by T-bills). Honest block-CI WIDER not closer; both KILL gates fired. |
+| PW5 | Recalibrate cutoff to enlarge the ≥0.75 bucket | methodology | **KILLED / CERTIFIED NULL** | Purged-WF isotonic/Platt/temperature do NOT enlarge the bucket at constant 80% (0/6 ticker-heads greenlight). V6 RF already roughly calibrated at extremes; only lever is a higher cutoff (fewer shots). Downstream of the KILLED directional dollar edge anyway. Re-open only if the probability SOURCE changes. |
+
+**Net:** no new shippable edge (correctly). The forward program = **PW2** (start the only honest proof clock on the durable direction) + **PW3** (delete the settlement-bug class) + reconcile the **PW1** decision-bar before its QQQ dollar lead can be trusted; new alpha needs genuinely new data (real I:VIX/GEX/order-flow) routed to a human, or the cash-settled XSP VRP re-test.
+
+---
+
 **Run 1: 2026-06-13.** Research output from the `inventor` council seat. Aimed at the mission: >80% extreme-bucket accuracy (prob ≥0.75/≤0.25), measured honestly out-of-sample. Every item is leakage-pre-checked and parity-flagged. **Proposals only — nothing here trains or ships. Every adopted item routes through `ml-engineer`'s leakage gate + purged walk-forward before promotion.**
 
 > ### ⛔ RESULT — Top bet (M1-core 4 features): TESTED → KILLED (2026-06-14)
@@ -16,7 +35,7 @@
 
 ## Baseline to beat (MANIFEST.json, 2026-01-01..06-10 holdout)
 - Intraday early extreme acc: SPY 0.882 / QQQ 0.897 / IWM 0.864 (pop 51–68 days)
-- Intraday late extreme acc: SPY 0.935 / QQQ 0.923 / IWM 0.930 (pop 92–104 days)
+- Intraday late extreme acc: ⚠️ **CORRECTED 2026-06-16** — the published SPY 0.935 / QQQ 0.923 / IWM 0.930 (pop 92–104) are **Target A (close-vs-open)**, but the late session **trades Target B (close-vs-11am)**. On the traded target (deployed models re-gated via the corrected `evaluate_intraday`, backtest 2026-01-01..06-10, NOT live): SPY **0.844** (pop 64, CI95 [0.750, 0.922]) / QQQ **0.812** (pop 69, CI95 [0.724, 0.899]) / IWM **0.870** (pop 69, CI95 [0.783, 0.942]) — all still clear the 0.80 gate. See `ARCHITECT_LOG.md` 2026-06-16 (architect ruling). `MANIFEST.json` still reports the Target-A figures and must be regenerated on next promotion.
 - **Swing: ALL REJECTED** — `swing_v6` failed accuracy/population (5d extreme 0.44–0.71, CI low 0.28–0.55; 10d pop 10–23 < 30); `swing_v6_1` died on a train/serve parity break (11 features serving never computes).
 
 ## V6's defining gaps (where the next edge lives)

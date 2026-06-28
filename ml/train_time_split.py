@@ -15,6 +15,7 @@ import numpy as np
 from sklearn.ensemble import RandomForestClassifier, GradientBoostingClassifier, ExtraTreesClassifier
 from sklearn.preprocessing import RobustScaler
 from sklearn.metrics import accuracy_score
+from sklearn.model_selection import StratifiedKFold, cross_val_predict
 from xgboost import XGBClassifier
 from datetime import datetime, timedelta
 import pickle
@@ -286,32 +287,89 @@ def create_time_split_samples(ticker, daily_df, hourly_df, start_date, end_date)
     return pd.DataFrame(early_samples), pd.DataFrame(late_samples)
 
 
-def train_ensemble(X_train, y_train, X_test, y_test, name):
-    """Train optimized ensemble"""
-    models = {
+def _new_ensemble_members():
+    """The four ensemble members. Defined once so weight-estimation clones and the
+    final fit use identical hyperparameters."""
+    return {
         'xgb': XGBClassifier(n_estimators=300, max_depth=4, learning_rate=0.02, subsample=0.8, random_state=42, verbosity=0),
         'rf': RandomForestClassifier(n_estimators=250, max_depth=6, min_samples_leaf=10, random_state=42, n_jobs=-1),
         'gb': GradientBoostingClassifier(n_estimators=200, max_depth=4, learning_rate=0.03, random_state=42),
         'et': ExtraTreesClassifier(n_estimators=200, max_depth=6, min_samples_leaf=10, random_state=42, n_jobs=-1)
     }
 
-    results = {}
-    for model_name, model in models.items():
+
+def _oof_member_weights(X_train, y_train):
+    """Out-of-fold ensemble-member weights computed on TRAIN ONLY (no holdout).
+
+    For each member, accuracy is estimated via stratified K-fold out-of-fold
+    cross-validation over the TRAINING data — every prediction used to score a
+    member comes from a fold where that member never saw the row. Weights are
+    those OOF accuracies normalized to sum to 1. If OOF estimation degenerates
+    (single class, too few rows, or all-equal accuracies), we fall back to EQUAL
+    weights — the conservative baseline that still honors the serving contract.
+
+    Returns (weights: dict[name->float] summing to 1, source: str).
+    """
+    names = list(_new_ensemble_members().keys())
+    equal = {n: 1.0 / len(names) for n in names}
+
+    classes = np.unique(y_train)
+    n_splits = 5
+    min_class = int(np.min(np.bincount(np.asarray(y_train).astype(int)))) if len(classes) == 2 else 0
+    # Need both classes present and enough rows per class to stratify into folds.
+    if len(classes) < 2 or min_class < n_splits:
+        return equal, 'equal (OOF infeasible: insufficient per-class rows)'
+
+    skf = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=42)
+    oof_acc = {}
+    for n in names:
+        member = _new_ensemble_members()[n]
+        try:
+            oof_pred = cross_val_predict(member, X_train, y_train, cv=skf, n_jobs=-1)
+            oof_acc[n] = accuracy_score(y_train, oof_pred)
+        except Exception:
+            return equal, 'equal (OOF failed during cross_val_predict)'
+
+    total = sum(oof_acc.values())
+    if total <= 0 or (max(oof_acc.values()) - min(oof_acc.values())) < 1e-9:
+        return equal, 'equal (OOF accuracies degenerate/all-equal)'
+
+    weights = {n: oof_acc[n] / total for n in names}
+    detail = ', '.join(f'{n}={oof_acc[n]:.3f}' for n in names)
+    return weights, f'OOF-CV on train [{detail}]'
+
+
+# [ml-engineer 2026-06-16] De-leak ensemble member weights: select from OOF CV on TRAIN,
+# never from the holdout. Holdout (X_test,y_test) is used ONLY for final reporting.
+# Reason: prior code set member weights = holdout accuracy (lines ~301-305), fitting the
+#   ensemble to the holdout, which inflated the published MANIFEST extreme-bucket baseline
+#   (research-desk Cycle 01 #1 STOP-THE-LINE). Serving contract unchanged: weights stay a
+#   {name->float} dict summing to 1, stored in the pickle and loaded self-describingly at
+#   serve time (ml/server/v6/predictions.py:99-111).
+# Revisit: stable; if members change, keep weight estimation holdout-free.
+def train_ensemble(X_train, y_train, X_test, y_test, name):
+    """Train optimized ensemble with holdout-honest (out-of-fold) member weights.
+
+    Weights are chosen WITHOUT touching (X_test, y_test) — see _oof_member_weights.
+    The holdout is used only to REPORT ensemble accuracy.
+    """
+    # 1. Member weights from out-of-fold CV on TRAIN only (no holdout leakage).
+    weights, weight_source = _oof_member_weights(X_train, y_train)
+
+    # 2. Fit each member on the FULL training set for the production model.
+    models = _new_ensemble_members()
+    for model in models.values():
         model.fit(X_train, y_train)
-        acc = accuracy_score(y_test, model.predict(X_test))
-        results[model_name] = {'model': model, 'accuracy': acc}
 
-    total_acc = sum(r['accuracy'] for r in results.values())
-    weights = {n: r['accuracy'] / total_acc for n, r in results.items()}
-
+    # 3. Holdout used ONLY for final reporting (never for weight selection).
     y_pred = np.zeros(len(y_test))
-    for n, r in results.items():
-        y_pred += r['model'].predict_proba(X_test)[:, 1] * weights[n]
+    for n, model in models.items():
+        y_pred += model.predict_proba(X_test)[:, 1] * weights[n]
 
     ensemble_acc = accuracy_score(y_test, (y_pred > 0.5).astype(int))
-    print(f"    {name}: {ensemble_acc:.1%}")
+    print(f"    {name}: {ensemble_acc:.1%}  [weights: {weight_source}]")
 
-    return {n: r['model'] for n, r in results.items()}, weights, ensemble_acc
+    return models, weights, ensemble_acc
 
 
 def optimize_ticker(ticker):

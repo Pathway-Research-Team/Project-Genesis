@@ -57,3 +57,22 @@ ml/models/*swing*.pkl
 # research-lab/{killed,survivors,watchlist,reports}/ + findings.md ARE version-controlled
 # (the shared, decentralized body of tested research). Per-question intake scratch is not.
 research-lab/active-tests/
+
+# ml/experiments: the research SCRIPTS (*.py) are version-controlled; their environments,
+# caches, and run OUTPUTS (data/logs) are local-only.
+ml/venv_theta/
+ml/experiments/.cache/
+ml/experiments/**/.cache/
+ml/experiments/artifacts/
+ml/experiments/*.json
+*.parquet
+
+# ML staging model binaries & backups — only gate-promoted ml/v6_models/*.pkl are committed
+ml/models/*_aligned.pkl
+ml/models/_*/
+
+# scratch logs & editor backups
+*.log
+*.bak
+*.prebugfix
+/scratchpad_audit*.py

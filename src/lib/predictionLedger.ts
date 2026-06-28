@@ -26,6 +26,31 @@ export const EXTREME_SHORT_THRESHOLD = 0.25
 
 export const LEDGER_TIMEFRAME = 'intraday'
 
+// [database 2026-06-16] DEFECT B fence: canonical decision bar the MANIFEST scores.
+// promote_models.py:78 DECISION_HOURS = {'early': 10, 'late': 14}. The backtest extreme-bucket
+// accuracy is computed from EXACTLY ONE decision per (day, session) at these ET hours — early
+// from bars through the 10:00 bar, late through the 14:00 bar. The live ledger must capture the
+// probability/reference from the poll AT (or closest to) that bar, NOT the first extreme poll of
+// the session, or live diverges from backtest for reasons unrelated to model quality.
+// EARLY_SESSION_LAST_HOUR = 11 (server config) is the early/late split; hour 11 is EARLY.
+export const DECISION_HOUR_EARLY = 10
+export const DECISION_HOUR_LATE = 14
+
+/** The canonical decision hour (ET) the MANIFEST scores for a given session. */
+export function decisionHourForSession(session: string): number {
+  return session === 'late' ? DECISION_HOUR_LATE : DECISION_HOUR_EARLY
+}
+
+/**
+ * Distance (in hours) of a captured poll hour from its session's canonical decision bar.
+ * Lower is better; 0 means the poll landed exactly on the decision bar. Used to decide
+ * whether a newer poll should REPLACE the stored ledger row (closer wins; ties keep the
+ * incumbent so a repeated poll at the same hour is a no-op).
+ */
+export function decisionHourDistance(session: string, capturedHour: number): number {
+  return Math.abs(capturedHour - decisionHourForSession(session))
+}
+
 /** Per-ticker shape emitted by Flask /trading_directions when market is open (signals.py:114-129). */
 export interface TradingDirectionTicker {
   action?: string
@@ -61,6 +86,7 @@ export interface MappedLedgerSignal {
   referencePrice: number
   modelName: string
   modelSha256: string | null
+  capturedHour: number // ET hour of the poll that produced this row (DEFECT B decision-bar alignment)
 }
 
 /** True iff the active probability is in an extreme bucket we trade. */
@@ -90,11 +116,15 @@ export function referencePriceFor(t: TradingDirectionTicker): number | null {
  * Map a per-ticker /trading_directions entry to a ledger signal IF it is extreme-bucket.
  * Returns null when: market-closed shape, missing probability, neutral bucket, or no
  * reference price. `shaByTicker` comes from /models (provenance tagging).
+ *
+ * `currentHour` is the ET poll hour (directions.current_hour) — carried so the log path can
+ * keep the row whose poll is closest to the canonical decision bar (DEFECT B).
  */
 export function mapToLedgerSignal(
   ticker: string,
   t: TradingDirectionTicker,
-  shaByTicker: Record<string, string | null>
+  shaByTicker: Record<string, string | null>,
+  currentHour: number
 ): MappedLedgerSignal | null {
   const probability = typeof t.probability === 'number' ? t.probability : null
   const direction = directionFor(probability)
@@ -116,6 +146,7 @@ export function mapToLedgerSignal(
     referencePrice,
     modelName: `${upper.toLowerCase()}_intraday_v6`,
     modelSha256: shaByTicker[upper] ?? null,
+    capturedHour: currentHour,
   }
 }
 
@@ -176,4 +207,71 @@ export async function fetchPolygonClose(ticker: string, date: string): Promise<n
   } catch {
     return null
   }
+}
+
+// [database 2026-06-16] DEFECT C fence: split-basis mismatch between reference and close.
+// Reason: reference_price is stored RAW (serving snapshot day.o / 11am bar, ml/server/data/polygon.py:211)
+//   but the resolution close is fetched adjusted=true (fetchPolygonClose above). Same-trading-day rows
+//   share a basis and are safe; a row that survives unresolved across an ETF split gets a split-rescaled
+//   close compared against a raw reference, silently flipping realizedDirection with NO code error.
+// Approach: detect any Polygon split whose execution_date falls in (referenceDate, resolutionDate] and
+//   FAIL CLOSED — the backfill skips + flags such rows instead of writing a corrupted label. We do NOT
+//   touch the serving-side raw write (backend lane); the fence lives entirely in the resolution path.
+// Revisit: stable unless the serving side begins storing adjusted reference prices (then drop the fence).
+
+/** Outcome of the split-basis check for a single ledger row. */
+export type SplitBasisCheck =
+  | { kind: 'same_basis' } // reference date == resolution date: same adjustment basis, safe to resolve
+  | { kind: 'no_split' } // cross-day but no split between the two dates: bases agree, safe to resolve
+  | { kind: 'split_detected'; executionDates: string[] } // a split intervened: DO NOT resolve, flag instead
+  | { kind: 'unknown' } // could not determine (no API key / Polygon error): FAIL CLOSED, do not resolve
+
+/**
+ * Fetch corporate splits for a ticker via Polygon's reference API, bounded to splits whose
+ * execution_date is strictly after `afterDate` and on/before `throughDate` (both YYYY-MM-DD).
+ * A split's execution_date is the first session priced on the post-split basis, so a close on
+ * that date is already rescaled relative to a reference captured the prior session.
+ * Returns null on API key absence or any error (caller must treat null as "unknown / fail closed").
+ */
+export async function fetchSplitsBetween(
+  ticker: string,
+  afterDate: string,
+  throughDate: string
+): Promise<string[] | null> {
+  if (!POLYGON_API_KEY) return null
+  try {
+    const url =
+      `https://api.polygon.io/v3/reference/splits?ticker=${ticker}` +
+      `&execution_date.gt=${afterDate}&execution_date.lte=${throughDate}` +
+      `&limit=50&apiKey=${POLYGON_API_KEY}`
+    const res = await fetch(url, { cache: 'no-store' })
+    if (!res.ok) return null
+    const data = await res.json()
+    const results = Array.isArray(data?.results) ? data.results : []
+    return results
+      .map((r: { execution_date?: string }) => r?.execution_date)
+      .filter((d: unknown): d is string => typeof d === 'string')
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Decide whether a ledger row is safe to resolve, given the basis mismatch (DEFECT C).
+ *  - referenceDate === resolutionDate -> same_basis (the common, safe case; no Polygon call needed).
+ *  - otherwise consult Polygon splits in (referenceDate, resolutionDate]:
+ *      null   -> unknown (fail closed; do not resolve)
+ *      []     -> no_split (safe to resolve)
+ *      [..]   -> split_detected (fail closed; flag, do not resolve)
+ */
+export async function checkSplitBasis(
+  ticker: string,
+  referenceDate: string,
+  resolutionDate: string
+): Promise<SplitBasisCheck> {
+  if (referenceDate === resolutionDate) return { kind: 'same_basis' }
+  const splits = await fetchSplitsBetween(ticker, referenceDate, resolutionDate)
+  if (splits === null) return { kind: 'unknown' }
+  if (splits.length === 0) return { kind: 'no_split' }
+  return { kind: 'split_detected', executionDates: splits }
 }

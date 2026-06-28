@@ -17,6 +17,7 @@ import { NextResponse } from 'next/server'
 import { predictionsRepo } from '@/repositories/predictionsRepository'
 import {
   ML_SERVER_URL,
+  decisionHourForSession,
   fetchModelShas,
   mapToLedgerSignal,
   tradingDayFromGeneratedAt,
@@ -54,28 +55,37 @@ async function handle() {
     })
   }
 
-  // 3. Provenance (best-effort) + trading day.
+  // 3. Provenance (best-effort) + trading day + poll hour (ET) for decision-bar alignment.
   const shaByTicker = await fetchModelShas()
   const tradingDay = tradingDayFromGeneratedAt(directions.generated_at)
   const generatedAt = directions.generated_at ? new Date(directions.generated_at) : new Date()
+  // ET poll hour: prefer the server's current_hour; fall back to deriving it from generated_at.
+  const currentHour =
+    typeof directions.current_hour === 'number'
+      ? directions.current_hour
+      : new Date(
+          generatedAt.toLocaleString('en-US', { timeZone: 'America/New_York' })
+        ).getHours()
 
-  // 4. Filter to extreme buckets, map, and log idempotently.
+  // 4. Filter to extreme buckets, map, and upsert onto the canonical decision bar (DEFECT B).
   let logged = 0
   let skipped = 0
   const details: Array<Record<string, unknown>> = []
 
   for (const [ticker, td] of Object.entries(directions.tickers)) {
-    const signal = mapToLedgerSignal(ticker, td, shaByTicker)
+    const signal = mapToLedgerSignal(ticker, td, shaByTicker, currentHour)
     if (!signal) {
       skipped++
       details.push({ ticker, logged: false, reason: 'not_extreme_or_no_reference' })
       continue
     }
 
+    const decisionHour = decisionHourForSession(signal.session)
     const inserted = await predictionsRepo.logLedgerSignal({
       ...signal,
       tradingDay,
       generatedAt,
+      decisionHour,
     })
 
     if (inserted > 0) logged++
@@ -83,10 +93,13 @@ async function handle() {
     details.push({
       ticker: signal.ticker,
       logged: inserted > 0,
-      reason: inserted > 0 ? 'logged' : 'already_logged',
+      // 'logged' now means inserted OR moved closer to the decision bar; 'unchanged' = no-op.
+      reason: inserted > 0 ? 'logged' : 'unchanged',
       direction: signal.predictedDirection,
       probability: signal.probability,
       session: signal.session,
+      captured_hour: signal.capturedHour,
+      decision_hour: decisionHour,
       reference_price: signal.referencePrice,
       model_sha256: signal.modelSha256,
     })

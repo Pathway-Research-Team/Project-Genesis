@@ -1,0 +1,95 @@
+==============================================================================================================
+CONTRACTION -> MODELED ATM STRADDLE  (NON-DIRECTIONAL long-vol)  -- MODELED-PROXY options cost, UNSOURCED IV
+  PROXY_IV={'SPY': 0.13, 'QQQ': 0.18, 'IWM': 0.22}  SPREAD={'0DTE': 0.06, 'weekly': 0.05}  SLIP=0.01  | metric=straddle PnL as % of premium paid
+  Leakage-safe: signal on completed bar t, enter t+1 open, exit t+1+N close / session close. No forward peek.
+==============================================================================================================
+
+### INTRADAY IB 15m -> hold to session close (0DTE)  [struct=0DTE]
+  n=14630  winrate(profitable straddles)=21.9%  avgW=+95.9%  avgL=-61.0%  PF=0.44
+  EXPECTANCY/trade=-26.62% of premium   day-block CI95=[-30.50%, -22.14%]   maxDD(unit)=-4248.60  medMove=0.279%
+    SPY: obs=-13.34%  randNull95=[-15.43%,-8.68%]  p(null>=obs)=0.790  | exp/t=-13.34% n=4579
+    QQQ: obs=-27.70%  randNull95=[-27.04%,-21.98%]  p(null>=obs)=0.994  | exp/t=-27.70% n=5076
+    IWM: obs=-37.75%  randNull95=[-38.60%,-34.62%]  p(null>=obs)=0.843  | exp/t=-37.75% n=4975
+  year-by-year exp/t: {2019: '-57.07%(n882)', 2020: '+15.21%(n2062)', 2021: '-38.66%(n2198)', 2022: '+14.61%(n1910)', 2023: '-40.03%(n2038)', 2024: '-46.67%(n2225)', 2025: '-37.40%(n2292)', 2026: '-41.33%(n1023)'}
+
+### INTRADAY NR7 15m -> hold to session close (0DTE)  [struct=0DTE]
+  n=24110  winrate(profitable straddles)=21.1%  avgW=+86.2%  avgL=-61.5%  PF=0.37
+  EXPECTANCY/trade=-30.34% of premium   day-block CI95=[-33.98%, -26.73%]   maxDD(unit)=-7667.69  medMove=0.283%
+    SPY: obs=-18.10%  randNull95=[-14.63%,-9.43%]  p(null>=obs)=1.000  | exp/t=-18.10% n=7313
+    QQQ: obs=-30.09%  randNull95=[-26.50%,-22.38%]  p(null>=obs)=1.000  | exp/t=-30.09% n=8255
+    IWM: obs=-41.06%  randNull95=[-38.22%,-35.27%]  p(null>=obs)=1.000  | exp/t=-41.06% n=8542
+  year-by-year exp/t: {2019: '-61.45%(n1474)', 2020: '+4.13%(n3513)', 2021: '-41.46%(n3541)', 2022: '+3.53%(n3456)', 2023: '-41.01%(n3455)', 2024: '-47.34%(n3581)', 2025: '-39.07%(n3530)', 2026: '-45.92%(n1560)'}
+
+### INTRADAY IB 5m -> hold to session close (0DTE)  [struct=0DTE]
+  n=44542  winrate(profitable straddles)=23.1%  avgW=+90.4%  avgL=-60.6%  PF=0.45
+  EXPECTANCY/trade=-25.69% of premium   day-block CI95=[-28.93%, -22.23%]   maxDD(unit)=-12316.35  medMove=0.284%
+    SPY: obs=-14.75%  randNull95=[-13.49%,-9.90%]  p(null>=obs)=1.000  | exp/t=-14.75% n=14795
+    QQQ: obs=-25.79%  randNull95=[-25.60%,-22.78%]  p(null>=obs)=0.984  | exp/t=-25.79% n=15363
+    IWM: obs=-36.85%  randNull95=[-37.78%,-35.43%]  p(null>=obs)=0.674  | exp/t=-36.85% n=14384
+  year-by-year exp/t: {2019: '-58.07%(n2403)', 2020: '+10.50%(n6574)', 2021: '-38.33%(n6594)', 2022: '+14.21%(n6302)', 2023: '-36.45%(n6338)', 2024: '-45.50%(n7037)', 2025: '-37.20%(n6408)', 2026: '-41.98%(n2886)'}
+
+### INTRADAY NR7 5m -> hold to session close (0DTE)  [struct=0DTE]
+  n=65585  winrate(profitable straddles)=21.8%  avgW=+88.6%  avgL=-60.7%  PF=0.41
+  EXPECTANCY/trade=-28.20% of premium   day-block CI95=[-31.39%, -24.84%]   maxDD(unit)=-19561.40  medMove=0.293%
+    SPY: obs=-16.36%  randNull95=[-13.07%,-10.10%]  p(null>=obs)=1.000  | exp/t=-16.36% n=20203
+    QQQ: obs=-27.52%  randNull95=[-25.46%,-23.05%]  p(null>=obs)=1.000  | exp/t=-27.52% n=22392
+    IWM: obs=-39.27%  randNull95=[-37.47%,-35.56%]  p(null>=obs)=1.000  | exp/t=-39.27% n=22990
+  year-by-year exp/t: {2019: '-59.80%(n3914)', 2020: '+6.68%(n9430)', 2021: '-37.39%(n9628)', 2022: '+7.40%(n9362)', 2023: '-38.47%(n9457)', 2024: '-45.79%(n9717)', 2025: '-39.30%(n9718)', 2026: '-45.19%(n4359)'}
+
+### INTRADAY NR7 15m -> hold 4 bars (0DTE)  [struct=0DTE]
+  n=24110  winrate(profitable straddles)=18.9%  avgW=+79.0%  avgL=-62.5%  PF=0.30
+  EXPECTANCY/trade=-35.70% of premium   day-block CI95=[-37.97%, -33.43%]   maxDD(unit)=-8823.48  medMove=0.155%
+    SPY: obs=-26.98%  randNull95=[-20.07%,-15.20%]  p(null>=obs)=1.000  | exp/t=-26.98% n=7313
+    QQQ: obs=-36.00%  randNull95=[-28.15%,-24.39%]  p(null>=obs)=1.000  | exp/t=-36.00% n=8255
+    IWM: obs=-42.87%  randNull95=[-35.62%,-32.39%]  p(null>=obs)=1.000  | exp/t=-42.87% n=8542
+  year-by-year exp/t: {2019: '-64.47%(n1474)', 2020: '-8.00%(n3513)', 2021: '-47.64%(n3541)', 2022: '-9.49%(n3456)', 2023: '-43.99%(n3455)', 2024: '-48.89%(n3581)', 2025: '-39.38%(n3530)', 2026: '-44.84%(n1560)'}
+
+### INTRADAY NR7 15m -> hold 8 bars (0DTE)  [struct=0DTE]
+  n=24110  winrate(profitable straddles)=19.3%  avgW=+81.2%  avgL=-62.7%  PF=0.31
+  EXPECTANCY/trade=-34.92% of premium   day-block CI95=[-37.58%, -32.26%]   maxDD(unit)=-8662.19  medMove=0.206%
+    SPY: obs=-25.24%  randNull95=[-18.66%,-13.89%]  p(null>=obs)=1.000  | exp/t=-25.24% n=7313
+    QQQ: obs=-35.51%  randNull95=[-28.30%,-24.44%]  p(null>=obs)=1.000  | exp/t=-35.51% n=8255
+    IWM: obs=-42.65%  randNull95=[-37.32%,-34.27%]  p(null>=obs)=1.000  | exp/t=-42.65% n=8542
+  year-by-year exp/t: {2019: '-62.92%(n1474)', 2020: '-7.33%(n3513)', 2021: '-47.42%(n3541)', 2022: '-6.58%(n3456)', 2023: '-43.91%(n3455)', 2024: '-49.71%(n3581)', 2025: '-37.42%(n3530)', 2026: '-45.51%(n1560)'}
+
+### INTRADAY NR7 5m -> hold 6 bars (0DTE)  [struct=0DTE]
+  n=65585  winrate(profitable straddles)=21.8%  avgW=+83.6%  avgL=-61.2%  PF=0.38
+  EXPECTANCY/trade=-29.57% of premium   day-block CI95=[-31.85%, -27.32%]   maxDD(unit)=-20160.11  medMove=0.122%
+    SPY: obs=-22.50%  randNull95=[-18.80%,-15.87%]  p(null>=obs)=1.000  | exp/t=-22.50% n=20203
+    QQQ: obs=-29.85%  randNull95=[-26.12%,-23.74%]  p(null>=obs)=1.000  | exp/t=-29.85% n=22392
+    IWM: obs=-35.51%  randNull95=[-32.57%,-30.56%]  p(null>=obs)=1.000  | exp/t=-35.51% n=22990
+  year-by-year exp/t: {2019: '-55.88%(n3914)', 2020: '-0.19%(n9430)', 2021: '-39.88%(n9628)', 2022: '+0.23%(n9362)', 2023: '-38.31%(n9457)', 2024: '-44.98%(n9717)', 2025: '-37.50%(n9718)', 2026: '-39.80%(n4359)'}
+
+### INTRADAY NR7 5m -> hold 12 bars (0DTE)  [struct=0DTE]
+  n=65585  winrate(profitable straddles)=21.4%  avgW=+84.7%  avgL=-61.2%  PF=0.38
+  EXPECTANCY/trade=-30.05% of premium   day-block CI95=[-32.45%, -27.51%]   maxDD(unit)=-20488.38  medMove=0.167%
+    SPY: obs=-22.44%  randNull95=[-18.02%,-15.13%]  p(null>=obs)=1.000  | exp/t=-22.44% n=20203
+    QQQ: obs=-29.63%  randNull95=[-26.59%,-24.24%]  p(null>=obs)=1.000  | exp/t=-29.63% n=22392
+    IWM: obs=-37.13%  randNull95=[-34.20%,-32.21%]  p(null>=obs)=1.000  | exp/t=-37.13% n=22990
+  year-by-year exp/t: {2019: '-57.93%(n3914)', 2020: '+0.04%(n9430)', 2021: '-40.66%(n9628)', 2022: '+0.04%(n9362)', 2023: '-39.35%(n9457)', 2024: '-46.15%(n9717)', 2025: '-37.34%(n9718)', 2026: '-38.97%(n4359)'}
+
+### DAILY NR7 -> next-session straddle (weekly proxy, 2010-2026)  [struct=weekly]
+  n=1903  winrate(profitable straddles)=10.0%  avgW=+24.0%  avgL=-15.5%  PF=0.17
+  EXPECTANCY/trade=-11.52% of premium   day-block CI95=[-12.41%, -10.52%]   maxDD(unit)=-220.43  medMove=0.451%
+    SPY: obs=-9.85%  randNull95=[-9.74%,-6.02%]  p(null>=obs)=0.982  | exp/t=-9.85% n=654
+    QQQ: obs=-11.62%  randNull95=[-10.86%,-7.68%]  p(null>=obs)=1.000  | exp/t=-11.62% n=612
+    IWM: obs=-13.14%  randNull95=[-12.36%,-10.10%]  p(null>=obs)=1.000  | exp/t=-13.14% n=637
+  year-by-year exp/t: {2010: '-8.36%(n78)', 2011: '-8.74%(n108)', 2012: '-14.07%(n110)', 2013: '-16.97%(n111)', 2014: '-15.37%(n124)', 2015: '-15.75%(n116)', 2016: '-13.54%(n133)', 2017: '-17.53%(n119)', 2018: '-8.72%(n103)', 2019: '-14.55%(n131)', 2020: '-5.69%(n117)', 2021: '-13.47%(n128)', 2022: '+6.73%(n117)', 2023: '-9.02%(n112)', 2024: '-12.94%(n108)', 2025: '-13.98%(n142)', 2026: '-10.31%(n46)'}
+
+### DAILY IB -> next-session straddle (weekly proxy, 2010-2026)  [struct=weekly]
+  n=1254  winrate(profitable straddles)=13.2%  avgW=+32.0%  avgL=-15.2%  PF=0.32
+  EXPECTANCY/trade=-8.94% of premium   day-block CI95=[-10.82%, -6.76%]   maxDD(unit)=-112.93  medMove=0.500%
+    SPY: obs=-8.78%  randNull95=[-10.01%,-5.49%]  p(null>=obs)=0.738  | exp/t=-8.78% n=430
+    QQQ: obs=-7.21%  randNull95=[-11.16%,-7.30%]  p(null>=obs)=0.021  | exp/t=-7.21% n=391
+    IWM: obs=-10.65%  randNull95=[-12.65%,-9.73%]  p(null>=obs)=0.189  | exp/t=-10.65% n=433
+  year-by-year exp/t: {2010: '-7.53%(n60)', 2011: '-3.98%(n72)', 2012: '-13.92%(n73)', 2013: '-14.80%(n77)', 2014: '-14.42%(n89)', 2015: '-12.99%(n83)', 2016: '-12.70%(n79)', 2017: '-16.28%(n97)', 2018: '-5.87%(n77)', 2019: '-11.18%(n81)', 2020: '-1.91%(n74)', 2021: '-10.62%(n69)', 2022: '+12.36%(n55)', 2023: '-9.89%(n72)', 2024: '-12.36%(n92)', 2025: '+2.14%(n82)', 2026: '-6.50%(n22)'}
+
+### DAILY NR4 -> next-session straddle (weekly proxy, 2010-2026)  [struct=weekly]
+  n=3201  winrate(profitable straddles)=11.8%  avgW=+26.5%  avgL=-15.2%  PF=0.23
+  EXPECTANCY/trade=-10.28% of premium   day-block CI95=[-11.19%, -9.38%]   maxDD(unit)=-330.22  medMove=0.485%
+    SPY: obs=-8.82%  randNull95=[-9.39%,-6.40%]  p(null>=obs)=0.866  | exp/t=-8.82% n=1102
+    QQQ: obs=-10.11%  randNull95=[-10.55%,-8.06%]  p(null>=obs)=0.863  | exp/t=-10.11% n=1013
+    IWM: obs=-11.94%  randNull95=[-12.17%,-10.36%]  p(null>=obs)=0.932  | exp/t=-11.94% n=1086
+  year-by-year exp/t: {2010: '-7.37%(n134)', 2011: '-5.29%(n184)', 2012: '-13.46%(n187)', 2013: '-15.21%(n201)', 2014: '-14.62%(n202)', 2015: '-14.29%(n202)', 2016: '-12.26%(n206)', 2017: '-17.34%(n202)', 2018: '-4.04%(n183)', 2019: '-13.96%(n214)', 2020: '-3.10%(n201)', 2021: '-12.44%(n203)', 2022: '+5.00%(n186)', 2023: '-8.72%(n193)', 2024: '-12.53%(n193)', 2025: '-11.67%(n226)', 2026: '-9.90%(n84)'}
+
+saved -> contraction_straddle_20260617.json

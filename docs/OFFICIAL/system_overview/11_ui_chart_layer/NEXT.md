@@ -268,6 +268,130 @@ const touchRadius = 'ontouchstart' in window ? 30 : 15
 
 ---
 
+## Gap 8: Durable Research-Lab Persistence
+
+### Current State
+The homepage research console writes markdown/text artifacts through `app/api/research-lab/route.ts`, scoped to the local `research-lab` directory. This supports local development and any Node host with a persistent writable filesystem.
+
+### Required Improvement
+Hosted production usage should persist research artifacts outside the deployed project filesystem.
+
+```typescript
+// Replace direct filesystem persistence with a durable adapter:
+interface ResearchArtifactStore {
+  list(): Promise<ResearchArtifactSummary[]>
+  read(path: string): Promise<ResearchArtifact>
+  write(path: string, content: string): Promise<ResearchArtifactSummary>
+}
+
+// Local adapter: research-lab folder
+// Production adapter: database/object storage with auth + audit log
+```
+
+### Invariants
+- Preserve read/write scope to research artifacts only.
+- Preserve protected spec and model-artifact boundaries.
+- Preserve deterministic artifact paths and auditability.
+- Fail closed on missing auth, invalid path, oversized content, or storage failure.
+
+### Tests to Add
+- `test_research_lab_rejects_path_traversal`
+- `test_research_lab_rejects_non_text_extension`
+- `test_research_lab_writes_only_under_research_lab`
+- `test_research_console_captures_prompt_as_active_test`
+
+### Completion Criteria
+- Production deploy persists research artifacts across deployments.
+- Every write is tied to an authenticated user/session.
+- Research artifacts are versioned or audit logged.
+- The local filesystem adapter remains available for development.
+
+### Priority: P0 (Critical for hosted multi-user use)
+
+---
+
+## Gap 9: Server-Side Realtime Backtest Worker
+
+### Current State
+The homepage presents the CLI-equivalent research path and a realtime backtest log area, but it intentionally does not expose browser-triggered shell access.
+
+### Required Improvement
+Add a server-side worker that can run only approved research/backtest jobs and stream progress logs to the UI.
+
+```typescript
+interface BacktestRunRequest {
+  artifactPath: string
+  scriptId: string // allowlisted, never raw shell input
+}
+
+interface BacktestRunEvent {
+  runId: string
+  phase: 'queued' | 'running' | 'completed' | 'failed'
+  message: string
+  artifactPath?: string
+}
+```
+
+### Invariants
+- Browser never sends arbitrary command strings.
+- Worker receives only allowlisted `scriptId` values mapped server-side.
+- All market-data/API/model secrets remain server-side.
+- Backtest output is persisted as a research artifact before UI display is treated as evidence.
+- Fail closed on invalid artifact path, invalid script id, missing auth, missing reCAPTCHA/session proof, or worker failure.
+
+### Tests to Add
+- `test_backtest_worker_rejects_unknown_script_id`
+- `test_backtest_worker_rejects_path_traversal_artifact`
+- `test_backtest_worker_streams_status_events`
+- `test_backtest_worker_persists_output_artifact`
+
+### Completion Criteria
+- Homepage realtime panel streams live logs from an allowlisted run.
+- The run writes a reproducible report under `research-lab/reports` or `research-lab/killed`.
+- Findings are updated only after the run has a durable artifact and research-team verdict.
+
+### Priority: P0 (Critical for exact hosted CLI parity)
+
+---
+
+## Gap 10: Durable Hosted Research Chat Storage
+
+### Current State
+`POST /api/research/chat` runs the research-team AI route server-side and persists a markdown transcript under `research-lab/active-tests`. This makes the local app functional and keeps AI/provider secrets out of the browser.
+
+### Required Improvement
+For hosted outside users, chat threads and research artifacts need durable database/object storage, authentication, and user/session ownership.
+
+```typescript
+interface ResearchThreadStore {
+  createThread(userId: string, title: string): Promise<string>
+  appendMessage(threadId: string, role: 'user' | 'assistant' | 'system', content: string): Promise<void>
+  attachArtifact(threadId: string, artifactPath: string, content: string): Promise<void>
+}
+```
+
+### Invariants
+- AI provider credentials remain server-side.
+- `research-lab/findings.md` remains the verdict surface, not the chat transcript.
+- Thread storage must not permit writes to protected docs, model artifacts, or arbitrary filesystem paths.
+- Fail closed on missing auth, missing reCAPTCHA/session proof, missing AI configuration, or storage failure.
+
+### Tests to Add
+- `test_research_chat_requires_prompt`
+- `test_research_chat_does_not_return_provider_secrets`
+- `test_research_chat_persists_thread_artifact`
+- `test_research_chat_keeps_findings_separate`
+
+### Completion Criteria
+- Outside users can chat with the AI research route from Vercel.
+- Threads survive deployments.
+- Each thread is tied to a user/session and audit log.
+- Findings updates happen through an explicit verdict workflow, not normal chat.
+
+### Priority: P0 (Critical for hosted outside users)
+
+---
+
 ## Priority Matrix
 
 | Gap | Severity | Effort | Priority |
@@ -279,6 +403,9 @@ const touchRadius = 'ontouchstart' in window ? 30 : 15
 | Replay Mode Synchronization | High | Medium | P1 |
 | Accessibility | Low | Medium | P3 |
 | Touch Support | Medium | Medium | P2 |
+| Durable Research-Lab Persistence | Critical | Medium | P0 |
+| Server-Side Realtime Backtest Worker | Critical | High | P0 |
+| Durable Hosted Research Chat Storage | Critical | Medium | P0 |
 
 ---
 
@@ -286,11 +413,14 @@ const touchRadius = 'ontouchstart' in window ? 30 : 15
 
 1. **P0: Rendering Stability** - Fix the glitches first so other features work correctly
 2. **P0: ML Analysis Overlay** - Core value proposition for traders
-3. **P1: Key Level Lines** - Complete Northstar integration
-4. **P1: Performance** - Enable larger datasets
-5. **P1: Replay Sync** - Make replay mode fully functional
-6. **P2: Touch Support** - Mobile/tablet users
-7. **P3: Accessibility** - Compliance and inclusion
+3. **P0: Durable Research-Lab Persistence** - Required before hosted multi-user research use
+4. **P0: Server-Side Realtime Backtest Worker** - Required for exact hosted CLI parity
+5. **P0: Durable Hosted Research Chat Storage** - Required for outside users
+6. **P1: Key Level Lines** - Complete Northstar integration
+7. **P1: Performance** - Enable larger datasets
+8. **P1: Replay Sync** - Make replay mode fully functional
+9. **P2: Touch Support** - Mobile/tablet users
+10. **P3: Accessibility** - Compliance and inclusion
 
 ---
 

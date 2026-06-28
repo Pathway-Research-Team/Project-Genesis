@@ -8,6 +8,14 @@
     {
       "path": "/api/v2/predictions/backfill",
       "schedule": "15 21 * * 1-5"
+    },
+    {
+      "path": "/api/v2/swing/generate",
+      "schedule": "0 15 * * 1-5"
+    },
+    {
+      "path": "/api/v2/swing/resolve",
+      "schedule": "30 21 * * 1-5"
     }
   ]
 }

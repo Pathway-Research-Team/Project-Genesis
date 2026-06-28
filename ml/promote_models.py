@@ -283,11 +283,26 @@ def validate_candidate(candidate: dict, model_type: str):
 # Holdout evaluation THROUGH THE SERVING FEATURE BUILDER (gate b)
 # =============================================================================
 
+# [ml-engineer 2026-06-16] Gate now scores PER SESSION the target that SERVING TRADES.
+# Reason: late session serves+trades+resolves Target B (prob_b, close-vs-11am —
+#   ml/server/routes/signals.py:103-105, ml/server/v6/predictions.py:110-113), but this
+#   gate scored prob_a vs Target A (close-vs-open) for BOTH sessions. The published "late"
+#   extreme-bucket numbers (SPY 0.935 / QQQ 0.923 / IWM 0.930) described an UNTRADED signal;
+#   the actually-traded late signal had never been gated against the 0.80 floor (architect
+#   ruling, research-desk Cycle 01 #2). Train/serve-gate skew IS leakage for mission purposes.
+# Now: EARLY -> prob_a vs (c>o); LATE -> prob_b vs (c>price_11am), where price_11am is the
+#   _p11 the serving path returns; if price_11am is None we SKIP the row (fail closed, never
+#   fall back to Target A). Runtime invariants unchanged (late=hour>=12, decision hour 14;
+#   hour-11 emits prob_b=0.5; neutral [0.25,0.75]=NO_TRADE).
+# Revisit: stable unless serving changes which target it trades per session.
 def evaluate_intraday(candidate: dict, ticker: str) -> dict:
     """Replay TEST_START..TEST_END through the serving prediction path.
 
-    One decision per (day, session): early at the 10:00 ET bar, late at the
-    14:00 ET bar. Label per training Target A: daily close > daily open.
+    One decision per (day, session), scoring exactly what serving TRADES:
+      early -> prob_a vs Target-A label (daily close > daily open), at the 10:00 ET bar.
+      late  -> prob_b vs Target-B label (daily close > price_11am), at the 14:00 ET bar,
+               where price_11am is the value the serving path returns. If price_11am is
+               None for a row, the row is skipped (fail closed) — never Target-A fallback.
     Returns {session: [(day, prob, label), ...]}.
     """
     from server.models import store as serving_store
@@ -328,7 +343,8 @@ def evaluate_intraday(candidate: dict, ticker: str) -> dict:
             if i < 10:  # training required >= 10 prior daily bars
                 continue
             day_daily = daily_by_date[day]
-            label = 1 if day_daily['c'] > day_daily['o'] else 0
+            # Target A: full-day close vs open (early session's traded/resolved target).
+            label_a = 1 if day_daily['c'] > day_daily['o'] else 0
             day_hours = sorted(hourly_by_date.get(day, []))
             if not day_hours:
                 continue
@@ -349,12 +365,21 @@ def evaluate_intraday(candidate: dict, ticker: str) -> dict:
                     't': day_daily['t'],
                 }
                 daily_asof = history + [today_partial]
-                prob_a, _prob_b, _sess, _p11 = get_v6_prediction(
+                prob_a, prob_b, _sess, price_11am = get_v6_prediction(
                     ticker, bars, daily_asof, dec_hour
                 )
                 if prob_a is None:
                     continue
-                decisions[session].append((day, float(prob_a), label))
+                if session == 'early':
+                    # Early trades Target A (prob_a, close-vs-open). prob_b is 0.5 here.
+                    decisions[session].append((day, float(prob_a), label_a))
+                else:
+                    # Late trades Target B (prob_b, close-vs-11am). Fail closed if the
+                    # serving path could not establish price_11am — never fall back to A.
+                    if price_11am is None:
+                        continue
+                    label_b = 1 if day_daily['c'] > price_11am else 0
+                    decisions[session].append((day, float(prob_b), label_b))
     finally:
         if prev is None:
             serving_store.intraday_v6_models.pop(ticker, None)

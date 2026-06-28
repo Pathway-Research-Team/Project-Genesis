@@ -7,6 +7,11 @@ import { NorthstarPanel } from '@/components/NorthstarPanel'
 import { ModelCarousel } from '@/components/ModelCarousel'
 import { polygonWebSocketService, Trade } from '@/services/polygonWebSocket'
 import { fetchLiveWinRate, liveWinRateLabel, type WinRateResponse } from '@/lib/liveWinRate'
+import {
+  fetchSwingWinRate,
+  swingWinRateLabel,
+  type SwingWinRateResponse,
+} from '@/lib/swingWinRate'
 
 // [backend 2026-06-15] Surface the R13 live prediction ledger (overall win rate) honestly.
 // Reason: GET /api/v2/predictions/winrate was live but consumed by zero UI; show the LIVE
@@ -152,6 +157,9 @@ export default function Dashboard() {
   // Live prediction-ledger win rate from /api/v2/predictions/winrate (null when fetch fails).
   // Distinct provenance from modelsData: this is the LIVE (source:'live') number, not backtest.
   const [winRate, setWinRate] = useState<WinRateResponse | null>(null)
+  // Live SWING tracker win rate from /api/v2/swing/winrate (null when fetch fails). A THIRD,
+  // ISOLATED provenance — the dip-in-uptrend 10-day bracket — never mixed with V6 live/backtest.
+  const [swingWinRate, setSwingWinRate] = useState<SwingWinRateResponse | null>(null)
 
   // Get current hour in ET for signal locking
   const getCurrentHourET = () => {
@@ -238,6 +246,17 @@ export default function Dashboard() {
 
     loadWinRate()
     const interval = setInterval(loadWinRate, 60000)
+    return () => clearInterval(interval)
+  }, [])
+
+  // Fetch the LIVE swing tracker win rate (isolated dip-in-uptrend tracker). Graceful: returns
+  // null on any failure and we render the muted "building" empty state — never a fabricated rate.
+  useEffect(() => {
+    const loadSwing = async () => {
+      setSwingWinRate(await fetchSwingWinRate())
+    }
+    loadSwing()
+    const interval = setInterval(loadSwing, 60000)
     return () => clearInterval(interval)
   }, [])
 
@@ -709,6 +728,26 @@ export default function Dashboard() {
               <span className="text-gray-600">
                 Building live track record — first signals Monday
               </span>
+            )}
+          </div>
+        )
+      })()}
+
+      {/* Live SWING tracker (isolated dip-in-uptrend). A THIRD provenance, distinct from both the
+          V6 live ledger above and the per-card V6 backtest accuracy:
+          - n=0 -> honest muted "building" note (no live swing evidence yet).
+          - 0<n<40 (SWING_MIN_N) -> "building track record (N signals)" via swingWinRateLabel.
+          - n>=40 -> "X% live (correct/n)".
+          On fetch failure (swingWinRate === null) we render nothing. */}
+      {swingWinRate && (() => {
+        const label = swingWinRateLabel(swingWinRate.overall)
+        return (
+          <div className="mt-3 flex items-center justify-center gap-2 text-sm">
+            <span className="text-gray-500">Dip-in-Uptrend (live swing):</span>
+            {label ? (
+              <span className="text-sky-400 font-medium">{label}</span>
+            ) : (
+              <span className="text-gray-600">building track record — needs 40 resolved signals</span>
             )}
           </div>
         )

@@ -338,11 +338,13 @@ IF action == "NO_TRADE":
 
 ## Model Accuracy Reference
 
-| Session | Target | Accuracy | Best Hours |
-|---------|--------|----------|------------|
-| Late (11AM-4PM) | Target A | 89-92% | 1-3 PM |
-| Late (11AM-4PM) | Target B | 79-82% | 1-3 PM |
-| Early (9:30-11AM) | Target A | 65-70% | 10-11 AM |
+| Session | Target | Accuracy (overall) | Traded? | Best Hours |
+|---------|--------|--------------------|---------|------------|
+| Late (11AM-4PM) | Target B (close vs 11AM) | 79-82% | ✅ TRADED late | 1-3 PM |
+| Late (11AM-4PM) | Target A (close vs open) | 89-92% | ❌ reference only — NOT traded late | 1-3 PM |
+| Early (9:30-11AM) | Target A (close vs open) | 65-70% | ✅ TRADED early | 10-11 AM |
+
+> **Honesty correction (2026-06-16, architect ruling — see `ARCHITECT_LOG.md`):** the published MANIFEST extreme-bucket "late" accuracy (SPY 0.935 / QQQ 0.923 / IWM 0.930) is **Target A** — the target the late session does **not** trade. The promotion gate (`ml/promote_models.py` `evaluate_intraday`) historically scored `prob_a`/Target-A for both sessions; it now scores `prob_b`/Target-B for late. On the **traded** Target-B target (deployed models re-gated, backtest 2026-01-01..06-10, **NOT live**): SPY **0.844** (pop 64, CI95 [0.750, 0.922]) / QQQ **0.812** (pop 69, CI95 [0.724, 0.899]) / IWM **0.870** (pop 69, CI95 [0.783, 0.942]) — all clear the 0.80 gate. `MANIFEST.json` still carries the Target-A figures (and the dashboard reads them via `/api/v2/models`); it must be regenerated through the corrected gate on the next promotion.
 
 ---
 
