@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "dependencies": {
+    "@ai-sdk/anthropic": "^3.0.93",
     "@polygon.io/client-js": "^8.2.0",
     "@prisma/client": "^6.19.0",
     "@supabase/supabase-js": "^2.79.0",

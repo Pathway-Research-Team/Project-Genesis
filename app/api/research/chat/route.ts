@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { cookies } from 'next/headers'
 import { researchJobsRepo } from '@/repositories'
+import { generateIntakeFraming } from '@/lib/researchIntake'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
@@ -8,11 +9,12 @@ export const runtime = 'nodejs'
 const MAX_PROMPT_CHARS = 12_000
 const COOKIE_NAME = 'rd_uid'
 
-// STATIC intake plan. Phase 0 is ENQUEUE-ONLY: no LLM, no backtest, no number ever
-// returned. This template only describes how the question WILL be tested once a worker
-// is live. It MUST contain no numbers and no verdict — the type law (INTAKE has no
-// `claim` field) makes attaching a number to an unaudited finding unrepresentable.
-const INTAKE_PLAN =
+// STATIC fallback plan, used only if the intake-framing LLM call fails (missing key, provider
+// outage) so the question is still enqueued and never lost. The live path generates a tailored
+// plan via generateIntakeFraming(). Like that call, this text describes how the question WILL be
+// tested — no backtest, no number, no verdict. The type law (INTAKE has no `claim` field) makes
+// attaching a number to an unaudited finding unrepresentable; this endpoint never emits one.
+const FALLBACK_INTAKE_PLAN =
   'Queued for the research desk. When a worker is live this will run: ' +
   'inventor framing -> edge-prosecutor falsification battery -> honest day-block backtest -> ' +
   'machine-stamped verdict. NOT YET TESTED.'
@@ -61,9 +63,11 @@ async function verifyRecaptcha(token: unknown) {
 }
 
 /**
- * POST /api/research/chat  (ENQUEUE-ONLY — the facade is gone)
+ * POST /api/research/chat  (ENQUEUE + honest framing)
  * Identity comes from the rd_uid cookie; the question is enqueued as a durable intake job.
- * No LLM call, no filesystem write, no number.
+ * ONE honest LLM call frames HOW the desk would test the question (no number, no verdict — see
+ * src/lib/researchIntake.ts); no filesystem write; the machine-stamped verdict still comes only
+ * from the operator worker.
  *
  * Request:  { question: string }  (userId from rd_uid cookie)
  * Response: { jobId: string, status: 'INTAKE', plan: string }
@@ -93,9 +97,22 @@ export async function POST(request: Request) {
       return jsonResponse({ error: 'question is required' }, 400)
     }
 
-    const job = await researchJobsRepo.createJob({ userId, question, plan: INTAKE_PLAN })
+    // Honest intake framing: Claude describes HOW the desk would test this question — never a
+    // verdict or a number. Fail OPEN: if the LLM call errors (missing key, provider outage),
+    // fall back to the static template so the question is still enqueued and never lost.
+    let plan = FALLBACK_INTAKE_PLAN
+    try {
+      plan = await generateIntakeFraming(question)
+    } catch (error) {
+      console.warn(
+        '[research/chat] intake framing LLM call failed — using static fallback plan:',
+        error instanceof Error ? error.message : error
+      )
+    }
 
-    return jsonResponse({ jobId: job.id, status: 'INTAKE', plan: INTAKE_PLAN })
+    const job = await researchJobsRepo.createJob({ userId, question, plan })
+
+    return jsonResponse({ jobId: job.id, status: 'INTAKE', plan })
   } catch (error) {
     return jsonResponse(
       { error: error instanceof Error ? error.message : 'Research intake failed' },
