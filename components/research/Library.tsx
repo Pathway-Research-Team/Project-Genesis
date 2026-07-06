@@ -175,19 +175,20 @@ function CatalogRow({ entry }: { entry: CatalogEntry }) {
         aria-controls={panelId}
         className="flex w-full items-start justify-between gap-3 rounded-lg p-4 text-left transition hover:bg-white/[0.03] focus:outline-none focus-visible:ring-1 focus-visible:ring-white/25"
       >
-        <div className="flex min-w-0 flex-col gap-1">
-          <div className="flex flex-wrap items-center gap-2">
+        {/* Only phrasing content (spans) inside the button — <div>/<p> here is invalid HTML nesting. */}
+        <span className="flex min-w-0 flex-col gap-1">
+          <span className="flex flex-wrap items-center gap-2">
             <KindPill kind={entry.kind} />
             <SourceTag source={entry.source} />
-          </div>
-          <p
-            className={`mt-1 text-sm leading-snug ${
+          </span>
+          <span
+            className={`mt-1 block text-sm leading-snug ${
               entry.kind === 'RETRACTED' ? 'text-zinc-500 line-through' : 'text-zinc-200'
             }`}
           >
             {entry.title}
-          </p>
-        </div>
+          </span>
+        </span>
         <span className="flex shrink-0 items-center gap-2">
           <span className="font-mono text-[10px] text-zinc-600">{entry.testedOn ?? '—'}</span>
           <span
