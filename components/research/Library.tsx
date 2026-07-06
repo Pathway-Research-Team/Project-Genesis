@@ -1,5 +1,6 @@
 'use client'
 
+import { useState } from 'react'
 import type { CatalogEntry } from '@/hooks/useCatalog'
 import { useCatalog } from '@/hooks/useCatalog'
 
@@ -41,6 +42,22 @@ const KIND_TONE: Record<CatalogEntry['kind'], string> = {
   WATCHLIST: 'border-amber-300/30 text-amber-300',
   SURVIVOR: 'border-emerald-300/30 text-emerald-300',
   RETRACTED: 'border-white/15 text-zinc-500 line-through',
+}
+
+// Plain-English meaning of each verdict + source, shown in the opened documentation panel so a
+// reader learns the desk's vocabulary while they browse (self-education, per the Library's purpose).
+const KIND_MEANING: Record<CatalogEntry['kind'], string> = {
+  KILL: 'Tested against the full falsification battery and rejected — it did not beat the controls net of real trading costs.',
+  WATCHLIST: 'Promising but not yet proven — it survived some checks but is not (yet) a validated, tradeable edge.',
+  SURVIVOR: 'Passed the falsification battery net of real costs — a validated result, still watched as it runs live.',
+  RETRACTED: 'A result that was reported earlier and has since been withdrawn — usually because a data leak or bug was found.',
+}
+
+const SOURCE_MEANING: Record<CatalogEntry['source'], string> = {
+  machine:
+    'Machine-verified: the number was produced by the operator worker and carries a real audit stamp — no human typed it in.',
+  human_audited:
+    'Human-audited: reference knowledge distilled from a committed research memo. No machine number is attached to it.',
 }
 
 function KindPill({ kind }: { kind: CatalogEntry['kind'] }) {
@@ -130,17 +147,34 @@ function CatalogVerdict({ entry }: { entry: CatalogEntry }) {
   )
 }
 
-/** One catalog row. Machine rows carry a stamped number via <CatalogVerdict>; human rows do not. */
+/**
+ * One catalog item. The header is a real <button> that OPENS the item into its own documentation
+ * panel, so a user can read the full write-up, learn what the verdict means, and see the provenance —
+ * i.e. self-educate. Collapsed, it shows a scannable preview; open, it shows everything.
+ *
+ * The honesty law is unchanged: the number still reaches the screen ONLY through <CatalogVerdict>
+ * (machine rows only, stamp-guarded). Opening a row adds context around that number; it never adds a
+ * new number path.
+ */
 function CatalogRow({ entry }: { entry: CatalogEntry }) {
+  const [open, setOpen] = useState(false)
   const isMachine = entry.source === 'machine'
+  const panelId = `catalog-doc-${entry.id}`
 
   return (
     <li
-      className={`rounded-lg border bg-white/[0.02] p-4 ${
+      className={`rounded-lg border bg-white/[0.02] ${
         isMachine ? 'border-white/10' : 'border-white/[0.07]'
       }`}
     >
-      <div className="flex items-start justify-between gap-3">
+      {/* Header — click / Enter / Space to open this item's documentation. */}
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        aria-controls={panelId}
+        className="flex w-full items-start justify-between gap-3 rounded-lg p-4 text-left transition hover:bg-white/[0.03] focus:outline-none focus-visible:ring-1 focus-visible:ring-white/25"
+      >
         <div className="flex min-w-0 flex-col gap-1">
           <div className="flex flex-wrap items-center gap-2">
             <KindPill kind={entry.kind} />
@@ -154,27 +188,88 @@ function CatalogRow({ entry }: { entry: CatalogEntry }) {
             {entry.title}
           </p>
         </div>
-        <span className="shrink-0 font-mono text-[10px] text-zinc-600">
-          {entry.testedOn ?? '—'}
+        <span className="flex shrink-0 items-center gap-2">
+          <span className="font-mono text-[10px] text-zinc-600">{entry.testedOn ?? '—'}</span>
+          <span
+            className={`font-mono text-[11px] text-zinc-500 transition-transform ${open ? 'rotate-90' : ''}`}
+            aria-hidden="true"
+          >
+            ▸
+          </span>
         </span>
-      </div>
+      </button>
 
-      {entry.summary && (
-        <p className="mt-2 whitespace-pre-wrap text-[13px] leading-relaxed text-zinc-400">
+      {/* Collapsed: a 2-line preview keeps the list scannable without opening every item. */}
+      {!open && entry.summary && (
+        <p className="line-clamp-2 px-4 pb-4 text-[13px] leading-relaxed text-zinc-400">
           {entry.summary}
         </p>
       )}
 
-      {/* The ONLY number path: machine rows render their stamped number; human rows never do. */}
-      {isMachine && (
-        <div className="mt-3">
-          <CatalogVerdict entry={entry} />
-        </div>
-      )}
+      {/* Open: the item's own documentation — write-up, what the verdict/source mean, result, provenance. */}
+      {open && (
+        <div
+          id={panelId}
+          className="flex flex-col gap-4 border-t border-white/[0.06] px-4 pb-4 pt-4"
+        >
+          {/* What this verdict + source mean — so a reader learns the vocabulary. */}
+          <div className="flex flex-col gap-1">
+            <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-zinc-600">
+              what this means
+            </p>
+            <p className="text-[13px] leading-relaxed text-zinc-300">
+              <span className="text-zinc-100">{KIND_LABEL[entry.kind]}</span> —{' '}
+              {KIND_MEANING[entry.kind]}
+            </p>
+            <p className="text-[12px] leading-relaxed text-zinc-500">
+              {SOURCE_MEANING[entry.source]}
+            </p>
+          </div>
 
-      {entry.memoPath && (
-        <div className="mt-3">
-          <MemoChip memoPath={entry.memoPath} />
+          {/* The write-up. */}
+          {entry.summary && (
+            <div className="flex flex-col gap-1">
+              <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-zinc-600">
+                write-up
+              </p>
+              <p className="whitespace-pre-wrap text-[13px] leading-relaxed text-zinc-300">
+                {entry.summary}
+              </p>
+            </div>
+          )}
+
+          {/* The ONLY number path: machine rows render their stamped result; human rows never do. */}
+          {isMachine && (
+            <div className="flex flex-col gap-1">
+              <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-zinc-600">
+                result
+              </p>
+              <CatalogVerdict entry={entry} />
+            </div>
+          )}
+
+          {/* Provenance a reader can follow up on. */}
+          <dl className="grid grid-cols-[max-content_1fr] gap-x-3 gap-y-1 font-mono text-[11px]">
+            <dt className="text-zinc-600">tested</dt>
+            <dd className="text-zinc-400">{entry.testedOn ?? '—'}</dd>
+            {entry.evalWindow && (
+              <>
+                <dt className="text-zinc-600">eval window</dt>
+                <dd className="text-zinc-400">{entry.evalWindow}</dd>
+              </>
+            )}
+            <dt className="text-zinc-600">archetype</dt>
+            <dd className="truncate text-zinc-400">{entry.archetype}</dd>
+          </dl>
+
+          {entry.memoPath && (
+            <div className="flex flex-col gap-1">
+              <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-zinc-600">
+                source memo
+              </p>
+              <MemoChip memoPath={entry.memoPath} />
+            </div>
+          )}
         </div>
       )}
     </li>
@@ -186,12 +281,31 @@ export default function Library() {
 
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-5 py-8">
-      <p className="font-mono text-[11px] leading-relaxed text-zinc-600">
-        Team-wide prior research — everything that's been tested, newest first.{' '}
-        <span className="text-zinc-500">machine-verified</span> rows carry a real audit stamp;{' '}
-        <span className="text-zinc-500">human-audited</span> rows are committed-memo references with
-        no number.
-      </p>
+      <div className="flex flex-col gap-2">
+        <p className="font-mono text-[11px] leading-relaxed text-zinc-600">
+          Team-wide prior research — everything that's been tested, newest first.{' '}
+          <span className="text-zinc-500">machine-verified</span> rows carry a real audit stamp;{' '}
+          <span className="text-zinc-500">human-audited</span> rows are committed-memo references
+          with no number. <span className="text-zinc-500">Click any item to open its full write-up.</span>
+        </p>
+        {/* Compact verdict legend so a first-time reader can decode the pills without opening a row. */}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[10px] text-zinc-600">
+          {(['KILL', 'WATCHLIST', 'SURVIVOR', 'RETRACTED'] as const).map((k) => (
+            <span key={k} className="inline-flex items-center gap-1.5">
+              <KindPill kind={k} />
+              <span className="text-zinc-600">
+                {k === 'KILL'
+                  ? 'tested & rejected'
+                  : k === 'WATCHLIST'
+                    ? 'promising, unproven'
+                    : k === 'SURVIVOR'
+                      ? 'validated'
+                      : 'withdrawn'}
+              </span>
+            </span>
+          ))}
+        </div>
+      </div>
 
       {loading && (
         <p className="font-mono text-[12px] text-zinc-600">Loading the catalog…</p>
