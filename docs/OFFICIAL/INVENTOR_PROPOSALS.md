@@ -1,5 +1,18 @@
 # Inventor Proposals — Features & Model Plans
 
+## Cycle 04 — 2026-06-28: the last two leads KILLED — forward proof is the only path
+
+Six-seat parallel desk run on the post-06-24 frontier (NOT the dead families). Full record + per-seat signatures: `ARCHITECT_LOG.md` 2026-06-28. All numbers BACKTEST on cached data, ZERO live R13 rows.
+
+- **PW1 (V6-direction-gated QQQ 0DTE put-seller) — was POST-AUDIT BLOCK → now KILLED.** The +0.246/sh reproduces but is a ~14-min execution peek (decision-bar leak): adverse-execution subset +0.005/sh CI[−0.308,+0.189], leak inflates monotonically with the peek window, served-vs-honest prob direction-flips ~20-25% of gated days, and a parity-clean ≥10:00 price is uncomputable on the cached 09:45 chains. Same death as the V6 SURVIVOR. **Do not re-cite the +0.246; do not re-run on these chains — resolve forward.**
+- **Cash-settled XSP/SPXW VRP (the one untested constructive lead) — KILLED.** XSP 0DTE put-spread −0.042/sh CI[−0.136,+0.069], negative every year present; cash-settlement saves only ≤0.017/sh (assignment removal) vs a structural −0.042 thin-credit/wide-spread deficit; 2022 negative on every proxy. (`spxw_entry_*` are 45-DTE PUTS-ONLY = the dead PW4, not 0DTE.) **Do not re-pitch cash-settlement as the VRP fix.**
+- **Regime-conditioning the pure 0DTE put-seller — CERTIFIED NULL.** Ungated seller CI-low<0 before gating; 0/22 PIT regime subsets clear CI-low>0; calm-day win-rate lift fails BOTH M2 controls (population-shrinkage, not regime edge). The seller lane is closed.
+- **Backlog (inventor):** no untested directional signal survives an IC pre-check on cached data (all |IC|≤0.05); magnitude is predictable but non-directional and below breakeven. Ranked NEW-DATA acquisition for human procurement: #1 trade-level equity tape/NBBO (signed-flow/sweeps, ~$200/mo — the only untested intraday directional mechanism), #2 intraday breadth (Polygon grouped-daily, near-free, IC-testable now), #3 real I:VIX term structure (marginal). DO-NOT-BUY GEX/option-flow (already in hand, feed killed families).
+
+**Cycle 04 conclusion:** cached OHLCV+VIXY surface exhausted for direction AND the VRP seller. Forward program = apply migration 004 to prod (start the live ledger on the honest ~80% raw direction) + redeploy the corrected Target-B MANIFEST + route the tape/breadth acquisition to a human. More backtesting on cached chains is spent.
+
+---
+
 ## Run 2 — 2026-06-24: profit-translation pathways (real ThetaData + corrected settlement, before/after leak audit)
 
 Full research-desk loop (architect-led; council before/after ML-pipeline leak audit; operator steers: re-validate the prior "winners" on REAL option data + corrected settlement, be optimistic but honest, every change must raise system integrity). 5 ranked pathways; all numbers BACKTEST on cached real ThetaData/Polygon, ZERO live R13 rows. Full record + per-seat signatures: `ARCHITECT_LOG.md` 2026-06-24. Workflow run `wf_28cb426d-75b`.
@@ -75,3 +88,16 @@ Add **4 features** to the already-passing intraday model: `peer_current_vs_open_
 2. Retrain intraday SPY/QQQ/IWM.
 3. `promote_models.py --dry-run` (re-scores through the serving builder, day-block bootstrap).
 4. **GREENLIGHT** if, on ≥2 of 3 tickers, extreme acc ≥ current MANIFEST AND population grows/holds ≥30. **KILL** if accuracy drops or population collapses (→ cross-asset already priced into existing features).
+
+---
+
+## [inventor 2026-07-14] P-C05-1: Forward-looking expected-move gate from prior-day VIX term structure (MAGNITUDE-ONLY; dollar translation of the existing V6 signal)
+
+- Feature: prior-day-EOD slope_30d_3m / slope_3m_6m / vvix_ratio (all .shift(1); leak-safe for next-day open or 11:00 entry). Data: ml/experiments/.cache/vix_termstructure_v2.parquet (CBOE official, free, 2011+ joint span).
+- NOT direction: 17-feature sweep killed direction outright (BH-FDR none, cross-ticker sign flips). This proposal targets the DOLLAR bottleneck only.
+- Effect (BACKTEST, SPY n=3739, block-CI robust): partial |move| IC .18-.21 beyond vol5, .10-.12 beyond vol5+morning-range; regime medians contango 0.309% / neutral 0.532% / stress 0.966% straddle the ~0.40% 0DTE breakeven mid; direction up-rate flat across regimes (M2-safe by construction).
+- Use: fire the V6 extreme-bucket 0DTE trade only in neutral/stress; stand down in deep contango (median move won't clear premium).
+- Honest risks: (i) cannot raise accuracy; (ii) population-level — V6-conditional behavior unproven; (iii) incremental net dollars over a cheaper vol5-only gate UNMEASURED.
+- Kill/confirm (routed to edge-prosecutor + options-economist): join prior-day regime onto V6 extreme-bucket signals (de-leaked WF preds + R13 live rows); per bin report extreme-bucket acc, median |move| given correct, net 0DTE P&L vs vol5-only gate vs no gate. KILL if neutral/stress doesn't lift net dollars above the vol5-only gate.
+- Artifact: ml/experiments/INVENTOR_cycle05_termstructure_20260714.py
+
