@@ -13,17 +13,22 @@
  */
 import { PrismaClient } from '@prisma/client'
 import fs from 'fs'
+import { config as loadDotenv } from 'dotenv'
 
 const DO_WRITE = process.argv.includes('--write')
 
-// Load env without printing secrets.
-const env = fs.readFileSync('.vercel/.env.production.local', 'utf8')
-for (const line of env.split('\n')) {
-  const m = line.match(/^([A-Z0-9_]+)="?(.*?)"?$/)
-  if (m && !process.env[m[1]]) process.env[m[1]] = m[2]
+// Load env without printing secrets. Prefer .vercel/.env.production.local (the production DSN);
+// fall back to .env for local runs. Neither source overrides an already-set var.
+if (fs.existsSync('.vercel/.env.production.local')) {
+  const env = fs.readFileSync('.vercel/.env.production.local', 'utf8')
+  for (const line of env.split('\n')) {
+    const m = line.match(/^([A-Z0-9_]+)="?(.*?)"?$/)
+    if (m && !process.env[m[1]]) process.env[m[1]] = m[2]
+  }
 }
+loadDotenv() // fill any remaining vars from .env
 if (!process.env.DATABASE_URL) {
-  console.error('NO DATABASE_URL in .vercel/.env.production.local')
+  console.error('NO DATABASE_URL (checked .vercel/.env.production.local and .env)')
   process.exit(1)
 }
 

@@ -20,6 +20,7 @@
     "axios": "^1.12.2",
     "clsx": "^2.1.1",
     "date-fns": "^4.1.0",
+    "dotenv": "^17.4.2",
     "lightweight-charts": "^5.0.8",
     "lucide-react": "^0.544.0",
     "next": "^16.0.10",
@@ -33,7 +34,7 @@
     "zustand": "^5.0.8"
   },
   "scripts": {
-    "dev": "next dev",
+    "dev": "next dev -p 3001",
     "build": "prisma generate && next build --webpack",
     "start": "next start",
     "lint": "next lint",

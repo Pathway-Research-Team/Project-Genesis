@@ -4,12 +4,13 @@
  */
 
 const { restClient } = require('@polygon.io/client-js');
-require('dotenv').config({ path: '.env.local' });
+require('dotenv').config({ path: '.env.local' }); // optional override, if present
+require('dotenv').config();                        // fall back to .env
 
 const apiKey = process.env.NEXT_PUBLIC_POLYGON_API_KEY;
 
 if (!apiKey) {
-  console.error('ERROR: NEXT_PUBLIC_POLYGON_API_KEY not found in .env.local');
+  console.error('ERROR: NEXT_PUBLIC_POLYGON_API_KEY not found in .env.local or .env');
   process.exit(1);
 }
 
