@@ -23,6 +23,7 @@ import { PrismaClient } from '@prisma/client'
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import { config as loadDotenv } from 'dotenv'
 
 const DRY_RUN = process.argv.includes('--dry-run')
 
@@ -40,13 +41,16 @@ const DIR_KIND = {
 
 // --- Env (mirror scripts/ledger_db_check.mjs) ------------------------------------------------
 function loadEnv() {
+  // Prefer .vercel/.env.production.local (production DSN); fall back to .env for local runs.
   const envPath = path.join(REPO_ROOT, '.vercel', '.env.production.local')
-  if (!fs.existsSync(envPath)) return
-  const env = fs.readFileSync(envPath, 'utf8')
-  for (const line of env.split('\n')) {
-    const m = line.match(/^([A-Z0-9_]+)="?(.*?)"?$/)
-    if (m && !process.env[m[1]]) process.env[m[1]] = m[2]
+  if (fs.existsSync(envPath)) {
+    const env = fs.readFileSync(envPath, 'utf8')
+    for (const line of env.split('\n')) {
+      const m = line.match(/^([A-Z0-9_]+)="?(.*?)"?$/)
+      if (m && !process.env[m[1]]) process.env[m[1]] = m[2]
+    }
   }
+  loadDotenv({ path: path.join(REPO_ROOT, '.env') }) // fill any remaining vars from .env
 }
 
 /** Strip pgbouncer/connection-pool params so a one-shot seed runs cleanly on a direct connection. */
